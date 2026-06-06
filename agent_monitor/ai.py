@@ -368,18 +368,20 @@ def plan_review(candidates: list[dict], context: dict,
 # so we never call the CLI every few seconds.
 # ---------------------------------------------------------------------------
 _ASSESS_PRIMER = (
-    "你是本機資源分析助手。根據下面的系統快照(含規則引擎的初步標記,可能有誤),"
-    "重新判斷『真正值得使用者注意』的問題。重點關注:AI agent 記憶體洩漏、殭屍/孤兒程序、"
-    "同專案重複殘留的 agent session、以及失控的大佔用者(含非 agent,如某個吃爆記憶體的 dev server)。\n"
+    "你是本機資源分析顧問。根據下面的系統快照(含規則引擎的初步標記,可能有誤),"
+    "判斷『真正值得使用者注意』的問題並做出有深度的分析。重點關注:AI agent 記憶體洩漏、"
+    "殭屍/孤兒程序、同專案重複殘留的 agent session、失控的大佔用者(含非 agent)。\n"
     "務必正確辨識系統程序(Memory Compression、dwm、svchost、System、Registry、瀏覽器本體等)"
-    "—— 這些通常是正常的,不要誤判成『忘了關的 session』或洩漏。寧可少報也不要亂報。\n"
+    "—— 這些通常正常,不要誤判成『忘了關的 session』或洩漏。寧可少報也不要亂報。\n"
+    "每筆 finding 的分析要具體、有證據,不要只說『能不能砍』。\n"
     "只輸出 JSON,不要任何其他文字,格式如下:\n"
-    '{"findings":[{"severity":"critical|warn|info","title":"短標題",'
-    '"detail":"一兩句:為什麼值得注意","pids":[相關PID數字],'
-    '"action":"kill|kill-tree|review|none",'
-    '"verdict":"一句話結論:敢不敢結束(英文),如 \'Safe to end — grew while idle.\' 或 \'Keep — active session.\'",'
+    '{"findings":[{"severity":"critical|warn|info","title":"精簡標題(點出是什麼問題)",'
+    '"detail":"2-3 句深入分析:這程序在做什麼、為什麼值得注意(引用具體證據如記憶體大小/成長、'
+    '閒置多久、子程序數、佔用的 port、父程序狀態)、不處理會怎樣",'
+    '"pids":[相關PID數字],"action":"kill|kill-tree|review|none",'
+    '"verdict":"繁體中文,一句可信的結論+理由,例如『可安全結束 — 閒置 6 小時且無未存檔工作』",'
     '"confidence":"high|medium|low"}]}\n'
-    "verdict 用英文、~18 字內。沒有值得注意的問題時,findings 給空陣列 []。"
+    "detail 與 verdict 都用繁體中文。沒有值得注意的問題時,findings 給空陣列 []。"
 )
 
 
