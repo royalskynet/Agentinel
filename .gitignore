@@ -8,6 +8,7 @@ venv/
 
 # App runtime / machine-specific (disk_history.json etc. — per-machine)
 app.log
+mini.log
 data/
 *.local
 

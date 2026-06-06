@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<title>Agentinel Mini</title>
+<style>
+/* ---- design tokens (from the redesign system) ---- */
+:root{
+  --accent:#3f7bf6; --accent-strong:#2f63e0;
+  --crit:#ef4d63; --warn:#e0962f; --ok:#1fb877;
+  --sans:"Hanken Grotesk",-apple-system,"Segoe UI","PingFang TC",system-ui,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,"SF Mono",Consolas,monospace;
+}
+[data-theme="dark"]{
+  --surface:rgba(40,42,52,0.96); --surface-2:#181c26; --border:#242a37; --border-soft:#1c212c;
+  --text:#e9edf5; --text-mid:#aab3c4; --muted-solid:#818b9e; --faint:#5a6376;
+  --crit-bg:rgba(239,77,99,.14); --crit-tx:#ff8a99; --ok-bg:rgba(31,184,119,.14); --ok-tx:#59d9a4;
+  --hover:#1a1f2b; --track:#232938;
+}
+[data-theme="light"]{
+  --surface:rgba(249,250,253,0.97); --surface-2:#f5f7fb; --border:#e3e8f0; --border-soft:#edf0f6;
+  --text:#161b25; --text-mid:#4d566b; --muted-solid:#6b7488; --faint:#9aa2b4;
+  --crit-bg:rgba(239,77,99,.10); --crit-tx:#cc2d44; --ok-bg:rgba(31,184,119,.12); --ok-tx:#0e8a55;
+  --hover:#f3f5fa; --track:#e7ebf2;
+}
+*{box-sizing:border-box;}
+html,body{margin:0;height:100%;overflow:hidden;font-family:var(--sans);}
+body{background:var(--surface);color:var(--text);padding:14px;
+  border:1px solid var(--border);border-radius:10px;
+  -webkit-user-select:none;user-select:none;}
+
+.head{display:flex;align-items:center;gap:10px;margin-bottom:13px;}
+.brand{display:flex;align-items:center;gap:9px;flex:1;min-width:0;}
+.mark{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;
+  background:linear-gradient(150deg,var(--accent),var(--accent-strong));flex:none;
+  color:#fff;font-size:15px;}
+.title{font-weight:800;font-size:14px;letter-spacing:-.01em;}
+.sub{font-size:11px;color:var(--muted-solid);}
+.status{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;
+  padding:3px 9px;border-radius:6px;white-space:nowrap;}
+.status i{width:7px;height:7px;border-radius:50%;}
+.status.crit{background:var(--crit-bg);color:var(--crit-tx);} .status.crit i{background:var(--crit);}
+.status.ok{background:var(--ok-bg);color:var(--ok-tx);} .status.ok i{background:var(--ok);}
+
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:11px;}
+.tile{background:var(--surface-2);border:1px solid var(--border-soft);border-radius:8px;padding:10px 11px 6px;overflow:hidden;}
+.tile-top{display:flex;align-items:center;justify-content:space-between;}
+.tile-label{font-size:10px;text-transform:uppercase;letter-spacing:.06em;font-weight:700;color:var(--muted-solid);}
+.tile-pct{font-size:11px;font-weight:800;font-family:var(--mono);}
+.tile-val{font-size:19px;font-weight:800;font-family:var(--mono);letter-spacing:-.02em;margin-top:3px;}
+.tile-val small{font-size:10px;color:var(--muted-solid);font-weight:600;margin-left:2px;}
+.tile-spark{height:26px;margin:2px -6px -6px;}
+
+.alert{display:flex;align-items:center;gap:10px;background:var(--crit-bg);
+  border:1px solid color-mix(in srgb,var(--crit) 30%,transparent);border-radius:8px;
+  padding:9px 11px;margin-bottom:11px;}
+.alert-main{flex:1;min-width:0;}
+.alert-t{font-weight:700;font-size:12.5px;}
+.alert-d{font-size:11px;color:var(--muted-solid);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.kill{flex:none;background:var(--crit);color:#fff;border:none;border-radius:6px;
+  padding:6px 12px;font:inherit;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap;}
+.kill:hover{filter:brightness(1.08);}
+.clear{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--ok-tx);
+  background:var(--ok-bg);border-radius:8px;padding:10px 12px;margin-bottom:11px;}
+
+.section-label{font-size:10px;text-transform:uppercase;letter-spacing:.07em;font-weight:700;color:var(--faint);margin:0 2px 7px;}
+.proc-list{display:flex;flex-direction:column;gap:3px;margin-bottom:13px;}
+.proc{display:flex;align-items:center;gap:9px;padding:5px 6px;border-radius:6px;}
+.proc:hover{background:var(--hover);}
+.proc.dead{opacity:.4;} .proc.dead .proc-name{text-decoration:line-through;}
+.proc-glyph{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:10px;flex:none;color:#fff;}
+.proc-name{flex:1;font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.proc-bar{width:60px;height:5px;border-radius:3px;background:var(--track);overflow:hidden;flex:none;}
+.proc-bar>i{display:block;height:100%;border-radius:3px;background:var(--accent);}
+.proc-mem{width:58px;text-align:right;font-family:var(--mono);font-size:11.5px;font-weight:700;flex:none;}
+
+.foot{display:flex;gap:8px;}
+.open{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  background:var(--accent);color:#fff;border:none;border-radius:7px;padding:10px;
+  font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;}
+.open:hover{background:var(--accent-strong);}
+.icon-btn{width:40px;border-radius:7px;border:1px solid var(--border);background:var(--surface-2);
+  color:var(--text-mid);display:grid;place-items:center;cursor:pointer;font-size:15px;}
+.icon-btn:hover{background:var(--hover);color:var(--text);}
+.spark-line{fill:none;stroke-width:2;vector-effect:non-scaling-stroke;}
+.spark-fill{opacity:.14;}
+</style>
+</head>
+<body>
+  <div class="head">
+    <div class="brand">
+      <div class="mark">🛡</div>
+      <div><div class="title">Agentinel</div><div class="sub">resource sentinel</div></div>
+    </div>
+    <span class="status ok" id="status"><i></i><span id="statusTxt">All clear</span></span>
+  </div>
+
+  <div class="tiles">
+    <div class="tile">
+      <div class="tile-top"><span class="tile-label">Memory</span><span class="tile-pct" id="memPct">—</span></div>
+      <div class="tile-val" id="memVal">—<small id="memTot"></small></div>
+      <svg class="tile-spark" id="memSpark" viewBox="0 0 100 26" preserveAspectRatio="none"></svg>
+    </div>
+    <div class="tile">
+      <div class="tile-top"><span class="tile-label">CPU</span><span class="tile-pct" id="cpuPct">—</span></div>
+      <div class="tile-val" id="cpuVal">—<small>%</small></div>
+      <svg class="tile-spark" id="cpuSpark" viewBox="0 0 100 26" preserveAspectRatio="none"></svg>
+    </div>
+  </div>
+
+  <div id="alertSlot"></div>
+
+  <div class="section-label">Top memory</div>
+  <div class="proc-list" id="procList"></div>
+
+  <div class="foot">
+    <button class="open" id="openBtn">⤢ Open full dashboard</button>
+    <button class="icon-btn" id="themeBtn" title="Toggle theme">◐</button>
+  </div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const CAT_COLOR = { "claude-code":"#d98a3a","termhive":"#3f7bf6","codex":"#1fb877",
+  "gemini-cli":"#a06bf0","opencode":"#e0962f","mcp-server":"#3f7bf6","dev-server":"#ef4d63",
+  "node-other":"#6b7488","python-agent":"#1fb877","ollama":"#a06bf0","claude-desktop":"#d98a3a","other":"#6b7488" };
+const memHist = [], cpuHist = [];
+
+async function api(){
+  if (window.pywebview && window.pywebview.api) return window.pywebview.api;
+  await new Promise(r => window.addEventListener("pywebviewready", r, {once:true}));
+  return window.pywebview.api;
+}
+function spark(el, hist, color){
+  if(hist.length<2){ el.innerHTML=""; return; }
+  const max=Math.max(...hist,1), n=hist.length;
+  const pts=hist.map((v,i)=>`${(i/(n-1))*100},${26-(v/max)*24-1}`).join(" ");
+  el.innerHTML=`<polygon class="spark-fill" fill="${color}" points="0,26 ${pts} 100,26"/>`+
+    `<polyline class="spark-line" stroke="${color}" points="${pts}"/>`;
+}
+async function tick(){
+  const a = await api();
+  let d; try { d = await a.mini_snapshot(); } catch(e){ return; }
+  if(!d) return;
+  const s=d.system;
+  $("memPct").textContent=s.ram_pct+"%";
+  $("memVal").innerHTML=`${s.ram_used_gb}<small> / ${s.ram_total_gb} GB</small>`;
+  $("cpuPct").textContent=Math.round(s.cpu_pct)+"%";
+  $("cpuVal").innerHTML=`${Math.round(s.cpu_pct)}<small>%</small>`;
+  memHist.push(s.ram_pct); cpuHist.push(s.cpu_pct);
+  if(memHist.length>40){memHist.shift();cpuHist.shift();}
+  spark($("memSpark"),memHist, s.ram_pct>=85?"#ef4d63":"#3f7bf6");
+  spark($("cpuSpark"),cpuHist,"#1fb877");
+
+  const st=$("status");
+  if(d.issues>0){ st.className="status crit"; $("statusTxt").textContent=d.issues+(d.issues>1?" issues":" issue"); }
+  else { st.className="status ok"; $("statusTxt").textContent="All clear"; }
+
+  const slot=$("alertSlot");
+  if(d.alert){
+    slot.innerHTML=`<div class="alert">
+      <div class="alert-main"><div class="alert-t">${esc(d.alert.title)}</div>
+      <div class="alert-d">${esc(d.alert.detail)}</div></div>
+      ${d.alert.pid?`<button class="kill" data-kill="${d.alert.pid}">Kill</button>`:""}</div>`;
+  } else {
+    slot.innerHTML=`<div class="clear">✓ No anomalies — all sessions healthy</div>`;
+  }
+
+  const pl=$("procList"); pl.innerHTML="";
+  for(const p of d.procs){
+    const color=CAT_COLOR[p.category]||"#6b7488";
+    const pctw=Math.min(100,(p.mem_mb/ (d.procs[0]?.mem_mb||p.mem_mb))*100);
+    const row=document.createElement("div"); row.className="proc";
+    row.innerHTML=`<span class="proc-glyph" style="background:${color}">${(p.category[0]||"?").toUpperCase()}</span>
+      <span class="proc-name" title="${esc(p.label)}">${esc(p.label)}</span>
+      <span class="proc-bar"><i style="width:${pctw}%;background:${color}"></i></span>
+      <span class="proc-mem">${fmtMem(p.mem_mb)}</span>`;
+    pl.appendChild(row);
+  }
+}
+function fmtMem(mb){ return mb>=1024 ? (mb/1024).toFixed(1)+"GB" : Math.round(mb)+"MB"; }
+function esc(s){ return (s??"").toString().replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+
+document.addEventListener("click", async (e)=>{
+  const k=e.target.getAttribute&&e.target.getAttribute("data-kill");
+  if(k){ const a=await api(); await a.kill(Number(k)); tick(); }
+});
+$("openBtn").addEventListener("click", async ()=>{ const a=await api(); a.open_dashboard(); });
+window.addEventListener("blur", async ()=>{ const a=await api(); if(a.hide_panel) a.hide_panel(); });
+$("themeBtn").addEventListener("click", ()=>{
+  const cur=document.documentElement.getAttribute("data-theme");
+  document.documentElement.setAttribute("data-theme", cur==="dark"?"light":"dark");
+});
+
+(async ()=>{ await tick(); setInterval(tick, 2500); })();
+</script>
+</body>
+</html>

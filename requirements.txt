@@ -1,4 +1,6 @@
 psutil>=5.9
 pywebview>=4.4
 rich>=13.0
+pystray>=0.19      # tray / menu-bar icon for the mini panel (mini.py)
+pillow>=10.0       # tray icon image
 
