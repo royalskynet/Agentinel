@@ -752,7 +752,15 @@ let firstDataSeen = false;
   // poll quickly until the first real snapshot arrives (warm-up done),
   // then settle into the normal slower cadence
   const warm = setInterval(async () => {
-    if (firstDataSeen) { clearInterval(warm); scheduleLoop(); }
-    else await refresh();
+    if (firstDataSeen) {
+      clearInterval(warm);
+      scheduleLoop();
+      // AI-first findings: kick off one assessment automatically on startup
+      // (rule findings already showing as the instant placeholder). After this
+      // it's manual / chosen-interval only — never tied to the table refresh.
+      if (currentEngine) runAssess();
+    } else {
+      await refresh();
+    }
   }, 1000);
 })();
