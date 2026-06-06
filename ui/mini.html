@@ -134,7 +134,7 @@ body{background:var(--surface);color:var(--text);padding:14px;border:1px solid v
 .proc-flag{width:6px;height:6px;border-radius:50%;flex:none;margin-left:-2px;}
 .proc-flag.critical{background:var(--crit);} .proc-flag.warn{background:var(--warn);} .proc-flag.none{background:transparent;}
 .proc-glyph{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:10px;flex:none;color:#fff;}
-.proc-name{flex:1;font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.proc-name{flex:1;min-width:0;font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .proc-bar{width:54px;height:5px;border-radius:3px;background:var(--track);overflow:hidden;flex:none;}
 .proc-bar>i{display:block;height:100%;border-radius:3px;}
 .proc-mem{width:54px;text-align:right;font-family:var(--mono);font-size:11.5px;font-weight:700;flex:none;}
@@ -383,10 +383,11 @@ async function openQA(pid){
 }
 
 document.addEventListener("click",async(e)=>{
-  const ask=e.target.getAttribute&&e.target.getAttribute("data-ask");
-  const end=e.target.getAttribute&&e.target.getAttribute("data-end");
-  if(ask){ openQA(Number(ask)); return; }
-  if(end){ const pid=Number(end); confirmData={pid,name:(procName[pid]||"PID "+pid),mem:null}; renderAlert(); return; }
+  // closest() so clicks on the SVG icon inside a button still resolve the action
+  const askEl=e.target.closest&&e.target.closest("[data-ask]");
+  const endEl=e.target.closest&&e.target.closest("[data-end]");
+  if(askEl){ openQA(Number(askEl.getAttribute("data-ask"))); return; }
+  if(endEl){ const pid=Number(endEl.getAttribute("data-end")); confirmData={pid,name:(procName[pid]||"PID "+pid),mem:null}; renderAlert(); return; }
 });
 function setThemeIcon(){const dark=document.documentElement.getAttribute("data-theme")==="dark";$("themeBtn").innerHTML=ic(dark?"sun":"moon",15);}
 function setChrome(){
