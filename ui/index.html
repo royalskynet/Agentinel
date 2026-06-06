@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agent Monitor</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">◉</span>
+      <div>
+        <div class="title">Agentinel</div>
+        <div class="subtitle">本機 AI agent 資源哨兵</div>
+      </div>
+    </div>
+
+    <div class="sysstats" id="sysstats">
+      <div class="stat">
+        <div class="stat-label">記憶體</div>
+        <div class="bar"><div class="bar-fill" id="ramFill"></div></div>
+        <div class="stat-val" id="ramVal">—</div>
+      </div>
+      <div class="stat small">
+        <div class="stat-label">CPU</div>
+        <div class="stat-val" id="cpuVal">—</div>
+      </div>
+      <div class="stat small">
+        <div class="stat-label">Swap</div>
+        <div class="stat-val" id="swapVal">—</div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <span class="engine-select-wrap" title="AI 分析引擎">引擎
+        <select id="engineSelect" class="engine-select"><option>—</option></select>
+      </span>
+      <button class="btn ai" id="aiBtn">⚡ 問 AI 分析</button>
+      <label class="toggle"><input type="checkbox" id="noiseToggle" /> 顯示全部程序</label>
+      <label class="toggle"><input type="checkbox" id="autoToggle" checked /> 自動刷新</label>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-view="procs">🧠 程序 / 記憶體</button>
+    <button class="tab" data-view="disk">💾 磁碟 / 儲存</button>
+  </nav>
+
+  <main>
+    <!-- ===== 程序 / 記憶體 ===== -->
+    <div id="viewProcs" class="view">
+      <section id="findings" class="findings"></section>
+      <section class="table-wrap">
+        <div class="table-head">
+          <span>程序</span><span>分類</span><span>記憶體</span><span>CPU</span>
+          <span>存活</span><span>父程序 / Port</span><span>動作</span>
+        </div>
+        <div id="procList" class="proc-list"></div>
+      </section>
+    </div>
+
+    <!-- ===== 磁碟 / 儲存 ===== -->
+    <div id="viewDisk" class="view" hidden>
+      <div class="disk-bar">
+        <div id="diskReclaim" class="disk-reclaim">可回收估計:—</div>
+        <button class="btn" id="diskRescan">↻ 重新掃描</button>
+      </div>
+      <div id="diskDrives" class="disk-drives"></div>
+      <div class="table-wrap">
+        <div class="table-head disk-head-row">
+          <span>項目</span><span>分類</span><span>大小</span><span>所在磁碟</span>
+          <span>近 7 天成長</span><span>路徑</span>
+        </div>
+        <div id="diskList" class="proc-list"></div>
+      </div>
+
+      <!-- 全盤深掃:不限預設清單,找出任何最大資料夾 -->
+      <div class="disk-bar deep-bar">
+        <div class="deep-hint">🔍 全盤深掃 — 走遍整顆磁碟,找出<b>任何</b>最大資料夾(適應你這台電腦,不限上面的預設清單)</div>
+        <div class="deep-ctrls">
+          <select id="deepDrive" class="engine-select"></select>
+          <button class="btn" id="deepBtn">開始深掃</button>
+        </div>
+      </div>
+      <div id="deepSection" hidden>
+        <div class="table-wrap">
+          <div class="table-head deep-head-row">
+            <span>資料夾</span><span>分類</span><span>大小</span><span>路徑</span>
+          </div>
+          <div id="deepList" class="proc-list"></div>
+        </div>
+        <div class="deep-files-title">最大單一檔案(&gt;1GB)</div>
+        <div id="deepFiles" class="deep-files"></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- AI result drawer -->
+  <div class="drawer" id="aiDrawer">
+    <div class="drawer-head">
+      <span id="aiDrawerTitle">AI 分析</span>
+      <button class="btn ghost" id="aiClose">關閉</button>
+    </div>
+    <div class="drawer-meta">
+      <span id="aiTime" class="ai-time"></span>
+      <button class="btn mini" id="aiRerun" style="display:none">↻ 重新分析</button>
+    </div>
+    <div class="drawer-body" id="aiResult"></div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

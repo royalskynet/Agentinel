@@ -1,0 +1,465 @@
+// Agent Monitor — front-end logic. Talks to Python via window.pywebview.api.
+
+const CAT_LABELS = {
+  "claude-code": "Claude Code",
+  "codex": "Codex",
+  "gemini-cli": "Gemini",
+  "termhive": "TermHive",
+  "mcp-server": "MCP",
+  "dev-server": "Dev server",
+  "ollama": "Ollama",
+  "claude-desktop": "Claude Desktop",
+  "node-other": "Node",
+  "python-agent": "Python",
+  "other": "其他",
+};
+
+let autoRefresh = true;
+let includeNoise = false;
+let timer = null;
+let lastFlags = {}; // pid -> severity, from findings
+
+const $ = (id) => document.getElementById(id);
+
+function toast(msg, kind = "") {
+  const t = $("toast");
+  t.textContent = msg;
+  t.className = "toast show " + kind;
+  setTimeout(() => (t.className = "toast " + kind), 2600);
+}
+
+function fmtMem(mb) {
+  return mb >= 1024 ? (mb / 1024).toFixed(1) + " GB" : Math.round(mb) + " MB";
+}
+function memClass(mb) {
+  if (mb >= 4000) return "num crit";
+  if (mb >= 1500) return "num hot";
+  return "num";
+}
+function fmtAge(hr) {
+  if (hr >= 24) return (hr / 24).toFixed(1) + "d";
+  if (hr >= 1) return hr.toFixed(0) + "h";
+  return Math.round(hr * 60) + "m";
+}
+
+async function api() {
+  // wait until pywebview bridge is ready
+  if (window.pywebview && window.pywebview.api) return window.pywebview.api;
+  await new Promise((r) => window.addEventListener("pywebviewready", r, { once: true }));
+  return window.pywebview.api;
+}
+
+let refreshing = false;
+async function refresh() {
+  if (refreshing) return;   // guard: never let slow snapshots pile up
+  refreshing = true;
+  try {
+    const a = await api();
+    const res = await a.snapshot(includeNoise);
+    if (!res.ok) { toast("讀取失敗:" + res.error, "err"); return; }
+    if (res.warming) { showWarming(); return; }
+    render(res.data);
+  } finally {
+    refreshing = false;
+  }
+}
+
+function showWarming() {
+  const pl = $("procList");
+  if (!pl.dataset.warmed) {
+    pl.innerHTML = `<div style="padding:24px;color:var(--muted)"><span class="spin"></span> 首次啟動,正在掃描程序…(約數秒)</div>`;
+  }
+}
+
+function render(d) {
+  firstDataSeen = true;
+  // ---- system header ----
+  const s = d.system;
+  const fill = $("ramFill");
+  fill.style.width = Math.min(s.ram_pct, 100) + "%";
+  fill.className = "bar-fill" + (s.ram_pct >= 92 ? " crit" : s.ram_pct >= 85 ? " warn" : "");
+  $("ramVal").textContent = `${s.ram_used_gb} / ${s.ram_total_gb} GB  (${s.ram_pct}%)`;
+  $("cpuVal").textContent = s.cpu_pct + "%";
+  $("swapVal").textContent = `${s.swap_used_gb} / ${s.swap_total_gb} GB`;
+
+  // ---- findings ----
+  lastFlags = {};
+  const fc = $("findings");
+  fc.innerHTML = "";
+  if (!d.findings.length) {
+    fc.innerHTML = `<div class="empty-findings">✓ 目前沒有偵測到異常。</div>`;
+  } else {
+    for (const f of d.findings) {
+      for (const pid of f.pids) {
+        // keep the most severe flag per pid
+        const rank = { critical: 0, warn: 1, info: 2 };
+        if (!(pid in lastFlags) || rank[f.severity] < rank[lastFlags[pid]])
+          lastFlags[pid] = f.severity;
+      }
+      fc.appendChild(findingEl(f));
+    }
+  }
+
+  // ---- process list ----
+  const pl = $("procList");
+  pl.innerHTML = "";
+  for (const p of d.processes) pl.appendChild(procRow(p));
+}
+
+function findingEl(f) {
+  const el = document.createElement("div");
+  el.className = "finding " + f.severity;
+  const actBtns = [];
+  if (f.action === "kill" || f.action === "kill-tree") {
+    const tree = f.action === "kill-tree";
+    actBtns.push(
+      `<button class="btn danger mini" data-kill="${f.pids[0]}" data-tree="${tree}">關閉${tree ? "(含子程序)" : ""}</button>`
+    );
+  }
+  el.innerHTML = `
+    <span class="sev-tag ${f.severity}">${f.severity}</span>
+    <div class="f-main">
+      <div class="f-title">${esc(f.title)}</div>
+      <div class="f-detail">${esc(f.detail)}</div>
+    </div>
+    <div class="f-actions">${actBtns.join("")}</div>`;
+  return el;
+}
+
+function procRow(p) {
+  const row = document.createElement("div");
+  row.className = "proc-row";
+  const flag = lastFlags[p.pid];
+  const dot = flag ? `<span class="flag-dot ${flag}" title="${flag}"></span>` : "";
+  const ports = p.ports.length ? `<span class="port-chip">:${p.ports.join(", :")}</span>` : "";
+  const parentCls = p.parent_alive ? "parent" : "parent gone";
+  const parentTxt = p.parent_alive ? esc(p.parent_name) : `${esc(p.parent_name || "?")} ✗`;
+  const cpuCls = p.cpu >= 50 ? "num hot" : "num";
+  const treeBtn = p.children > 0
+    ? `<button class="btn danger mini" data-kill="${p.pid}" data-tree="true" title="關閉含 ${p.children} 個子程序">⛒ tree</button>` : "";
+
+  row.innerHTML = `
+    <div title="${esc(p.cmdline)}">
+      ${dot}<span class="p-label">${esc(p.label)}</span>
+      <div class="p-pid">PID ${p.pid}${p.children ? " · " + p.children + " 子" : ""}</div>
+    </div>
+    <div><span class="cat-chip">${CAT_LABELS[p.category] || p.category}</span></div>
+    <div class="${memClass(p.mem_mb)}">${fmtMem(p.mem_mb)}</div>
+    <div class="${cpuCls}">${p.cpu}%</div>
+    <div class="num">${fmtAge(p.age_hr)}</div>
+    <div><span class="${parentCls}">${parentTxt}</span> ${ports}</div>
+    <div class="row-actions">
+      <button class="btn mini ai-mini" data-aiask="${p.pid}" data-ailabel="${esc(p.label)}" title="問 AI:這是什麼程序?">🔍 AI</button>
+      <button class="btn mini" data-suspend="${p.pid}" title="暫停(不結束)">⏸</button>
+      <button class="btn danger mini" data-kill="${p.pid}" data-tree="false">關閉</button>
+      ${treeBtn}
+    </div>`;
+  return row;
+}
+
+function esc(s) {
+  return (s ?? "").toString()
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+// ---- actions (delegated) ----
+document.addEventListener("click", async (e) => {
+  const a = await api();
+  const killPid = e.target.getAttribute?.("data-kill");
+  const suspPid = e.target.getAttribute?.("data-suspend");
+  const askPid = e.target.getAttribute?.("data-aiask");
+
+  if (askPid) {
+    openAI(`pid:${askPid}`, "🔍 " + (e.target.getAttribute("data-ailabel") || ("PID " + askPid)));
+    return;
+  }
+
+  if (killPid) {
+    const tree = e.target.getAttribute("data-tree") === "true";
+    const info = await a.describe(Number(killPid));
+    const childTxt = tree && info.children?.length ? `\n含 ${info.children.length} 個子程序` : "";
+    if (!confirm(`確定關閉 PID ${killPid}?\n${(info.cmdline || info.name || "").slice(0, 160)}${childTxt}`)) return;
+    const r = await a.kill(Number(killPid), tree);
+    if (r.ok) { toast(`已關閉 PID ${killPid}`, "ok"); refresh(); }
+    else toast("關閉失敗:" + r.error, "err");
+  }
+
+  if (suspPid) {
+    const r = await a.suspend(Number(suspPid));
+    if (r.ok) { toast(`已暫停 PID ${suspPid}(再按一次恢復)`, "ok"); }
+    else toast("暫停失敗:" + r.error, "err");
+  }
+});
+
+// ---- AI analyze (scoped + cached with timestamp; never auto-reruns) ----
+// scope is "system" or "pid:<n>". Results live on the Python side keyed by scope,
+// so re-opening shows the last analysis + when it ran, with a 重新分析 button.
+let aiPoll = null;
+let currentScope = null;
+
+$("aiBtn").addEventListener("click", () => openAI("system", "⚡ 系統整體分析"));
+$("aiClose").addEventListener("click", () => { stopAiPoll(); $("aiDrawer").classList.remove("open"); });
+$("aiRerun").addEventListener("click", () => startAI());
+
+function openDrawer() { $("aiDrawer").classList.add("open"); }
+function stopAiPoll() { if (aiPoll) { clearInterval(aiPoll); aiPoll = null; } }
+
+async function openAI(scope, title) {
+  currentScope = scope;
+  openDrawer();
+  $("aiDrawerTitle").textContent = title;
+  stopAiPoll();
+  const a = await api();
+  const job = await a.ai_job(scope);
+  if (job.state === "running") { renderAiRunning(); pollAi(); }
+  else if (job.state === "done" || job.state === "error") { renderAiJob(job); }
+  else { startAI(); }   // never analyzed before -> run once automatically
+}
+
+async function startAI() {
+  const a = await api();
+  renderAiRunning();
+  if (currentScope === "system") await a.ai_run_system();
+  else await a.ai_run_process(Number(currentScope.split(":")[1]));
+  pollAi();
+}
+
+function renderAiRunning() {
+  $("aiTime").textContent = `使用 ${currentEngine || "?"} 分析中…`;
+  $("aiRerun").style.display = "none";
+  $("aiResult").innerHTML = `<span class="spin"></span> 正在分析,請稍候(可能需數十秒)…`;
+}
+
+function pollAi() {
+  stopAiPoll();
+  aiPoll = setInterval(async () => {
+    const a = await api();
+    const job = await a.ai_job(currentScope);
+    if (job.state === "running") return;
+    stopAiPoll();
+    renderAiJob(job);
+  }, 1500);
+}
+
+function renderAiJob(job) {
+  if (job.state === "done") $("aiResult").textContent = job.text || "(無輸出)";
+  else if (job.state === "error") $("aiResult").textContent = "✗ " + (job.error || "分析失敗");
+  const t = job.finished
+    ? `分析於 ${fmtClock(job.finished)} · ${relTime(job.finished)} · 引擎 ${job.engine || "?"}`
+    : "";
+  $("aiTime").textContent = t;
+  $("aiRerun").style.display = "inline-block";
+}
+
+function relTime(epochSec) {
+  const s = Date.now() / 1000 - epochSec;
+  if (s < 60) return Math.round(s) + " 秒前";
+  if (s < 3600) return Math.round(s / 60) + " 分鐘前";
+  if (s < 86400) return Math.round(s / 3600) + " 小時前";
+  return Math.round(s / 86400) + " 天前";
+}
+function fmtClock(epochSec) {
+  return new Date(epochSec * 1000).toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit" });
+}
+
+// ---- toggles ----
+$("noiseToggle").addEventListener("change", (e) => { includeNoise = e.target.checked; refresh(); });
+$("autoToggle").addEventListener("change", (e) => {
+  autoRefresh = e.target.checked;
+  scheduleLoop();
+});
+
+function scheduleLoop() {
+  if (timer) clearInterval(timer);
+  if (autoRefresh) timer = setInterval(refresh, 5000);
+}
+
+// ---- engine selector (switch claude <-> codex) ----
+let currentEngine = null;
+async function initEngine() {
+  const a = await api();
+  const st = await a.cli_status();          // { available: {claude, codex}, current }
+  const sel = $("engineSelect");
+  sel.innerHTML = "";
+  const avail = st.available || {};
+  let any = false;
+  for (const name of ["claude", "codex"]) {
+    if (avail[name]) {
+      const o = document.createElement("option");
+      o.value = name; o.textContent = name;
+      sel.appendChild(o); any = true;
+    }
+  }
+  if (!any) {
+    const o = document.createElement("option");
+    o.textContent = "無 CLI"; sel.appendChild(o);
+    sel.disabled = true; $("aiBtn").disabled = true; currentEngine = null;
+    return;
+  }
+  currentEngine = st.current || sel.options[0].value;
+  sel.value = currentEngine;
+  sel.addEventListener("change", async () => {
+    const r = await a.set_engine(sel.value);
+    currentEngine = r.current; sel.value = r.current;
+    toast("AI 引擎切換為 " + r.current, "ok");
+  });
+}
+
+// ---- tabs + disk view ----
+document.querySelectorAll(".tab").forEach((t) =>
+  t.addEventListener("click", () => switchView(t.dataset.view)));
+
+function switchView(view) {
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === view));
+  $("viewProcs").hidden = view !== "procs";
+  $("viewDisk").hidden = view !== "disk";
+  if (view === "disk" && !diskLoaded) loadDisk();
+}
+
+let diskLoaded = false;
+let diskPoll = null;
+async function loadDisk() {
+  const a = await api();
+  diskLoaded = true;
+  const dr = await a.disk_drives();        // drives are instant
+  renderDrives(dr.drives);
+  ensureDeepDrives();
+  $("diskReclaim").textContent = "掃描中…";
+  $("diskList").innerHTML = `<div style="padding:24px;color:var(--muted)"><span class="spin"></span> 正在計算各快取 / 模型 / Docker 大小…</div>`;
+  await a.disk_scan();
+  if (diskPoll) clearInterval(diskPoll);
+  diskPoll = setInterval(async () => {
+    const r = await a.disk_result();
+    if (r.state === "scanning") return;
+    clearInterval(diskPoll); diskPoll = null;
+    if (r.state === "done") renderDisk(r.data);
+    else $("diskList").innerHTML = `<div style="padding:24px;color:var(--crit)">掃描失敗:${esc(r.error || "")}</div>`;
+  }, 1000);
+}
+$("diskRescan").addEventListener("click", loadDisk);
+
+function renderDrives(drives) {
+  const el = $("diskDrives"); el.innerHTML = "";
+  for (const d of drives) {
+    const cls = d.pct >= 90 ? "crit" : d.pct >= 75 ? "warn" : "";
+    const card = document.createElement("div");
+    card.className = "drive-card";
+    card.innerHTML = `
+      <div class="drive-name">${esc(d.mount)}</div>
+      <div class="bar"><div class="bar-fill ${cls}" style="width:${Math.min(d.pct, 100)}%"></div></div>
+      <div class="drive-num">已用 ${d.used_gb} / ${d.total_gb} GB (${d.pct}%) · 可用 ${d.free_gb} GB</div>`;
+    el.appendChild(card);
+  }
+}
+
+const RECLAIM_LABEL = { safe: "純快取", redownload: "可重抓", container: "Docker", devdep: "相依套件", user: "個人資料", system: "系統" };
+
+function renderDisk(data) {
+  renderDrives(data.drives);
+  $("diskReclaim").textContent = `可回收估計:約 ${data.reclaimable_gb} GB(純快取 + 可重抓模型)`;
+  const el = $("diskList"); el.innerHTML = "";
+  for (const h of data.hotspots) {
+    if (!h.exists && h.gb === 0) continue;
+    el.appendChild(diskRow(h));
+  }
+}
+
+function diskRow(h) {
+  const row = document.createElement("div");
+  row.className = "proc-row disk-row";
+  let growth = `<span class="growth-flat">—</span>`;
+  if (h.growth) {
+    const d = h.growth.delta_gb;
+    if (d > 0.1) growth = `<span class="growth-up">▲ +${d} GB</span><span class="growth-flat"> /${h.growth.days}d</span>`;
+    else if (d < -0.1) growth = `<span class="growth-down">▼ ${d} GB</span>`;
+    else growth = `<span class="growth-flat">~0</span>`;
+  }
+  row.innerHTML = `
+    <div class="p-label" title="${esc(h.label)}">${esc(h.label)}</div>
+    <div><span class="reclaim-tag reclaim-${h.reclaim}">${RECLAIM_LABEL[h.reclaim] || h.reclaim}</span></div>
+    <div class="${memClassGb(h.gb)}">${h.gb} GB</div>
+    <div class="num">${esc(h.on_drive || "-")}</div>
+    <div>${growth}</div>
+    <div class="disk-path" title="${esc(h.path)}">${esc(h.path)}</div>`;
+  return row;
+}
+function memClassGb(gb) { return gb >= 50 ? "num crit" : gb >= 10 ? "num hot" : "num"; }
+
+// ---- deep scan (full walk, adapts to any machine) ----
+let deepPoll = null;
+let deepDrivesLoaded = false;
+async function ensureDeepDrives() {
+  if (deepDrivesLoaded) return;
+  const a = await api();
+  const dr = await a.disk_drives();
+  const sel = $("deepDrive");
+  sel.innerHTML = "";
+  for (const d of dr.drives) {
+    const o = document.createElement("option");
+    o.value = d.mount; o.textContent = d.mount;
+    sel.appendChild(o);
+  }
+  deepDrivesLoaded = true;
+}
+
+$("deepBtn").addEventListener("click", async () => {
+  const a = await api();
+  const root = $("deepDrive").value;
+  const btn = $("deepBtn");
+  btn.disabled = true;
+  $("deepSection").hidden = false;
+  $("deepList").innerHTML = `<div style="padding:20px;color:var(--muted)"><span class="spin"></span> 深掃 ${esc(root)} 中…(可能 1–3 分鐘)<span id="deepProg"></span></div>`;
+  $("deepFiles").innerHTML = "";
+  await a.disk_deep_scan(root);
+  if (deepPoll) clearInterval(deepPoll);
+  deepPoll = setInterval(async () => {
+    const r = await a.disk_deep_result();
+    if (r.state === "scanning") {
+      const dp = $("deepProg");
+      if (dp && r.progress) dp.textContent = ` 已掃 ${r.progress.toLocaleString()} 個資料夾`;
+      return;
+    }
+    clearInterval(deepPoll); deepPoll = null;
+    btn.disabled = false;
+    if (r.state === "done") renderDeep(r.data);
+    else $("deepList").innerHTML = `<div style="padding:20px;color:var(--crit)">深掃失敗:${esc(r.error || "")}</div>`;
+  }, 1200);
+});
+
+function renderDeep(data) {
+  const el = $("deepList"); el.innerHTML = "";
+  for (const d of data.dirs) {
+    const row = document.createElement("div");
+    row.className = "proc-row deep-row";
+    row.innerHTML = `
+      <div class="p-label" title="${esc(d.name)}">${esc(d.name)}</div>
+      <div><span class="reclaim-tag reclaim-${d.reclaim}">${RECLAIM_LABEL[d.reclaim] || d.reclaim}</span></div>
+      <div class="${memClassGb(d.gb)}">${d.gb} GB</div>
+      <div class="disk-path" title="${esc(d.path)}">${esc(d.path)}</div>`;
+    el.appendChild(row);
+  }
+  const fEl = $("deepFiles"); fEl.innerHTML = "";
+  for (const f of data.files) {
+    const div = document.createElement("div");
+    div.className = "deep-file";
+    div.innerHTML = `<span class="num">${f.gb} GB</span><span class="fp" title="${esc(f.path)}">${esc(f.path)}</span>`;
+    fEl.appendChild(div);
+  }
+  const note = document.createElement("div");
+  note.style.cssText = "padding:10px 2px;color:var(--muted);font-size:11px";
+  note.textContent = `掃了 ${data.scanned_dirs.toLocaleString()} 個資料夾,耗時 ${data.elapsed}s · 分類「未知」的請自行判斷`;
+  fEl.appendChild(note);
+}
+
+// ---- boot ----
+let firstDataSeen = false;
+(async () => {
+  await initEngine();
+  await refresh();
+  // poll quickly until the first real snapshot arrives (warm-up done),
+  // then settle into the normal slower cadence
+  const warm = setInterval(async () => {
+    if (firstDataSeen) { clearInterval(warm); scheduleLoop(); }
+    else await refresh();
+  }, 1000);
+})();
