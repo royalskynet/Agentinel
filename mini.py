@@ -65,6 +65,7 @@ class MiniApi:
         self._asks: dict[int, dict] = {}       # pid -> {state, thread:[{q,a}]}
         self._proccache: dict[int, dict] = {}  # pid -> full ProcInfo (for AI context)
         self._assess = {"state": "none", "findings": [], "ts": 0.0}
+        self._auto = False     # auto re-assess off by default (manual / on-open only)
 
     def _safe_warm(self):
         try:
@@ -75,19 +76,17 @@ class MiniApi:
     _SEV_RANK = {"critical": 0, "warn": 1, "info": 2}
     _ASSESS_TTL = 900.0   # re-assess at most every 15 min (shared cache throttles token spend)
 
-    def _maybe_assess(self):
-        """Kick off an AI assessment in the background if none/stale."""
+    def _start_assess(self, force=False):
         with self._lock:
-            st, age = self._assess["state"], time.time() - self._assess["ts"]
-            if st == "running":
-                return
-            if st != "none" and age < self._ASSESS_TTL:
+            if self._assess["state"] == "running":
                 return
             self._assess["state"] = "running"
 
         def worker():
             snap = self.monitor.snapshot()
-            res = ai.assess_cached(snap)   # shared with the dashboard
+            # force=True (manual ↻) bypasses cache for a fresh analysis; else
+            # the 15-min shared cache throttles token spend.
+            res = ai.assess_cached(snap, ttl=0 if force else 900.0)
             with self._lock:
                 if res.get("ok"):
                     self._assess = {"state": "done", "findings": res.get("findings", []), "ts": time.time()}
@@ -95,6 +94,30 @@ class MiniApi:
                     self._assess = {"state": "error", "findings": [], "ts": time.time()}
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _maybe_assess(self):
+        """First assessment always runs (so the panel isn't empty); after that it
+        only auto-repeats when the user has turned auto on."""
+        with self._lock:
+            st, age = self._assess["state"], time.time() - self._assess["ts"]
+            if st == "running":
+                return
+            if st == "none":
+                pass                              # first pass: always
+            elif not self._auto:
+                return                            # manual mode: no auto repeat
+            elif age < self._ASSESS_TTL:
+                return
+        self._start_assess()
+
+    def set_auto(self, on: bool) -> dict:
+        self._auto = bool(on)
+        return {"auto": self._auto}
+
+    def reassess(self) -> dict:
+        """Manual re-analyze — fresh AI pass, bypassing the cache."""
+        self._start_assess(force=True)
+        return {"state": "running"}
 
     def mini_snapshot(self) -> dict:
         snap = self.monitor.snapshot()

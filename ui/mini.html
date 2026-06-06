@@ -109,6 +109,14 @@ body{background:var(--surface);color:var(--text);padding:14px;border:1px solid v
 .mini-qa-escalate{display:inline-block;margin-top:9px;padding:0;border:none;background:none;color:var(--accent);font:inherit;font-size:11.5px;font-weight:700;cursor:pointer;}
 .mini-qa-escalate:hover{text-decoration:underline;}
 
+.ai-bar{display:flex;align-items:center;gap:10px;margin-bottom:9px;}
+.ai-bar-l{font-size:10px;text-transform:uppercase;letter-spacing:.07em;font-weight:700;color:var(--faint);flex:1;}
+.auto-tog{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--muted-solid);cursor:pointer;user-select:none;}
+.auto-tog input{width:13px;height:13px;accent-color:var(--accent);cursor:pointer;margin:0;}
+.ai-refresh{width:24px;height:24px;border:1px solid var(--border);background:var(--surface-2);color:var(--muted-solid);border-radius:6px;cursor:pointer;display:grid;place-items:center;flex:none;}
+.ai-refresh:hover{color:var(--accent);border-color:var(--accent-ring);}
+.ai-refresh.spinning svg{animation:spin 1s linear infinite;}
+@keyframes spin{to{transform:rotate(360deg);}}
 .section-label{font-size:10px;text-transform:uppercase;letter-spacing:.07em;font-weight:700;color:var(--faint);margin:0 2px 7px;}
 .proc-list{display:flex;flex-direction:column;gap:3px;margin-bottom:13px;}
 .proc{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;}
@@ -151,6 +159,11 @@ body{background:var(--surface);color:var(--text);padding:14px;border:1px solid v
       <div class="tile-val" id="cpuVal">—</div><svg class="tile-spark" id="cpuSpark" viewBox="0 0 100 26" preserveAspectRatio="none"></svg></div>
   </div>
 
+  <div class="ai-bar">
+    <span class="ai-bar-l">AI findings</span>
+    <label class="auto-tog"><input type="checkbox" id="autoChk" /> auto</label>
+    <button class="ai-refresh" id="reBtn" title="Re-analyze now"></button>
+  </div>
   <div id="alertSlot"></div>
   <div id="qaSlot"></div>
 
@@ -188,7 +201,8 @@ const ICONS={
  moon:'<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>',
  maximize:'<path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M3 16v3a2 2 0 0 1 2 2h3"/>',
  chevUp:'<path d="M6 15l6-6 6 6"/>',
- chevDown:'<path d="M6 9l6 6 6-6"/>'
+ chevDown:'<path d="M6 9l6 6 6-6"/>',
+ refresh:'<path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/>'
 };
 function ic(name,size=14){return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="display:block;flex:none">${ICONS[name]||""}</svg>`;}
 
@@ -368,8 +382,14 @@ function setChrome(){
   $("mark").innerHTML=ic("shield",16);
   $("closeBtn").innerHTML=ic("x",13);
   $("openBtn").innerHTML=ic("maximize",15)+"<span>Open full dashboard</span>";
+  $("reBtn").innerHTML=ic("refresh",13);
   setThemeIcon();
 }
+$("autoChk").addEventListener("change", async (e)=>{ const a=await api(); a.set_auto(e.target.checked); });
+$("reBtn").addEventListener("click", async ()=>{
+  const a=await api(); const b=$("reBtn"); b.classList.add("spinning");
+  await a.reassess(); setTimeout(()=>b.classList.remove("spinning"), 1200); tick();
+});
 $("openBtn").onclick=async()=>{const a=await api();a.open_dashboard();};
 $("closeBtn").onclick=async()=>{const a=await api();if(a.hide_panel)a.hide_panel();};
 $("themeBtn").onclick=()=>{const c=document.documentElement.getAttribute("data-theme");document.documentElement.setAttribute("data-theme",c==="dark"?"light":"dark");setThemeIcon();};
