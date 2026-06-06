@@ -313,6 +313,7 @@ function switchView(view) {
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === view));
   $("viewProcs").hidden = view !== "procs";
   $("viewDisk").hidden = view !== "disk";
+  $("viewPlan").hidden = view !== "plan";
   if (view === "disk" && !diskLoaded) loadDisk();
 }
 
@@ -449,6 +450,118 @@ function renderDeep(data) {
   note.style.cssText = "padding:10px 2px;color:var(--muted);font-size:11px";
   note.textContent = `掃了 ${data.scanned_dirs.toLocaleString()} 個資料夾,耗時 ${data.elapsed}s · 分類「未知」的請自行判斷`;
   fEl.appendChild(note);
+}
+
+// ---- plan (Phase 2: agentic cleanup) ----
+let planCands = [];
+let planPoll = null, planExecPoll = null;
+const RISK_LABEL = { safe: "零風險", low: "低風險", medium: "中風險", high: "高風險" };
+
+$("planBuildBtn").addEventListener("click", async () => {
+  const a = await api();
+  const btn = $("planBuildBtn"); btn.disabled = true;
+  $("planSummary").hidden = true;
+  $("planFooter").hidden = true;
+  $("planResults").innerHTML = "";
+  $("planList").innerHTML = `<div style="padding:24px;color:var(--muted)"><span class="spin"></span> Agent 正在掃描 RAM + 磁碟並擬定計畫…(數十秒)</div>`;
+  await a.plan_build();
+  if (planPoll) clearInterval(planPoll);
+  planPoll = setInterval(async () => {
+    const r = await a.plan_status();
+    if (r.state === "building") return;
+    clearInterval(planPoll); planPoll = null;
+    btn.disabled = false;
+    if (r.state === "done") renderPlan(r);
+    else $("planList").innerHTML = `<div style="padding:24px;color:var(--crit)">產生計畫失敗:${esc(r.error || "")}</div>`;
+  }, 1500);
+});
+
+function renderPlan(r) {
+  planCands = r.candidates || [];
+  const sum = $("planSummary");
+  if (r.summary) {
+    sum.hidden = false;
+    sum.innerHTML = `<span class="ai-tag">AI${r.ai_ok ? "" : "(規則)"}</span>${esc(r.summary)}`;
+  } else if (!r.ai_ok) {
+    sum.hidden = false;
+    sum.innerHTML = `<span class="ai-tag">規則模式</span>AI 判讀未取得,以下用內建規則的預設建議。`;
+  } else sum.hidden = true;
+
+  const list = $("planList"); list.innerHTML = "";
+  if (!planCands.length) {
+    list.innerHTML = `<div class="empty-findings">✓ 目前沒有可清理的項目。</div>`;
+    $("planFooter").hidden = true; return;
+  }
+  for (const c of planCands) list.appendChild(planItem(c));
+  $("planFooter").hidden = false;
+  updatePlanTotal();
+}
+
+function planItem(c) {
+  const el = document.createElement("label");
+  el.className = "plan-item";
+  el.innerHTML = `
+    <input type="checkbox" data-cid="${c.id}" ${c.recommend ? "checked" : ""}>
+    <div class="pi-main">
+      <div class="pi-label">${esc(c.label)}</div>
+      <div class="pi-reason">${esc(c.reason || "")}</div>
+      ${c.ai_note ? `<div class="pi-ai">${esc(c.ai_note)}</div>` : ""}
+    </div>
+    <div class="pi-right">
+      <div class="pi-reclaim">${c.reclaim_gb} GB${c.reclaim_kind === "ram" ? " RAM" : ""}</div>
+      <div class="risk-badge risk-${c.risk}">${RISK_LABEL[c.risk] || c.risk}</div>
+    </div>`;
+  el.querySelector("input").addEventListener("change", updatePlanTotal);
+  return el;
+}
+
+function selectedPlanIds() {
+  return [...document.querySelectorAll("#planList input[type=checkbox]:checked")].map((i) => i.dataset.cid);
+}
+
+function updatePlanTotal() {
+  const ids = new Set(selectedPlanIds());
+  const sel = planCands.filter((c) => ids.has(c.id));
+  const total = sel.reduce((s, c) => s + (c.reclaim_gb || 0), 0);
+  const ram = sel.filter((c) => c.reclaim_kind === "ram").reduce((s, c) => s + (c.reclaim_gb || 0), 0);
+  $("planSelTotal").textContent = `已選 ${sel.length} 項 · 預估回收 ${total.toFixed(1)} GB`
+    + (ram > 0 ? `(含釋放 RAM ${ram.toFixed(1)} GB)` : "");
+  $("planRunBtn").disabled = sel.length === 0;
+}
+
+$("planRunBtn").addEventListener("click", async () => {
+  const ids = selectedPlanIds();
+  if (!ids.length) return;
+  const sel = planCands.filter((c) => ids.includes(c.id));
+  const risky = sel.some((c) => c.risk === "medium" || c.risk === "high");
+  if (!confirm(`即將執行 ${ids.length} 個動作${risky ? "(含中/高風險)" : ""}。\n這會實際關閉程序 / 刪除快取,確定?`)) return;
+  const a = await api();
+  $("planRunBtn").disabled = true;
+  $("planResults").innerHTML = `<div style="padding:14px;color:var(--muted)"><span class="spin"></span> 執行中…</div>`;
+  await a.plan_execute(ids);
+  if (planExecPoll) clearInterval(planExecPoll);
+  planExecPoll = setInterval(async () => {
+    const r = await a.plan_exec_status();
+    if (r.state === "running") {
+      $("planResults").innerHTML = `<div style="padding:8px;color:var(--muted)"><span class="spin"></span> 執行中 ${r.done}/${r.total}…</div>` + renderResultRows(r.results || []);
+      return;
+    }
+    clearInterval(planExecPoll); planExecPoll = null;
+    $("planRunBtn").disabled = false;
+    if (r.state === "done") {
+      $("planResults").innerHTML = renderResultRows(r.results || [])
+        + `<div class="plan-freed">✓ 完成 · C: 實際釋放 ${r.freed_gb} GB</div>`;
+      refresh(); diskLoaded = false;   // force disk re-scan next time it's opened
+    } else {
+      $("planResults").innerHTML = `<div style="padding:14px;color:var(--crit)">執行失敗:${esc(r.error || "")}</div>`;
+    }
+  }, 1000);
+});
+
+function renderResultRows(results) {
+  return results.map((r) =>
+    `<div class="plan-result ${r.ok ? "ok" : "fail"}"><span class="pr-ico">${r.ok ? "✓" : "✗"}</span><span>${esc(r.label)}</span><span class="pr-msg">${esc(r.message || "")}</span></div>`
+  ).join("");
 }
 
 // ---- boot ----

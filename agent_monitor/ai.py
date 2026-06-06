@@ -155,3 +155,62 @@ def analyze_process(proc: dict, which: str | None = None, timeout: float = 120.0
     if not which:
         return {"ok": False, "error": "找不到 claude 或 codex CLI(請確認在 PATH 上)。"}
     return _run_cli(which, build_process_prompt(proc), timeout)
+
+
+# ---------------------------------------------------------------------------
+# Action-plan review — the LLM TRIAGES app-built candidates (it never invents
+# paths or sizes). Returns JSON the app merges back onto the candidates.
+# ---------------------------------------------------------------------------
+import json as _json
+import re as _re
+
+_PLAN_PRIMER = (
+    "你是一個本機資源清理顧問。下面是 app 已經算好的「候選清理動作」(路徑與回收量都是"
+    "實際掃描出來的,不要更動數字)。請你做判斷:哪些建議現在做、哪些先別動、風險多高、"
+    "用一句話說明。只輸出 JSON,格式如下,不要有其他文字:\n"
+    '{"summary":"一兩句總結整體建議",'
+    '"items":[{"id":"<候選id>","recommend":true/false,'
+    '"risk":"safe|low|medium|high","note":"一句話原因"}]}\n'
+)
+
+
+def build_plan_prompt(candidates: list[dict], context: dict) -> str:
+    lines = [_PLAN_PRIMER, "", "=== 系統概況 ==="]
+    s = context.get("system", {})
+    lines.append(f"RAM {s.get('ram_used_gb')}/{s.get('ram_total_gb')} GB ({s.get('ram_pct')}%)")
+    for d in context.get("drives", []):
+        lines.append(f"磁碟 {d.get('mount')} 可用 {d.get('free_gb')} GB / {d.get('total_gb')} GB ({d.get('pct')}%)")
+    lines.append("\n=== 候選動作 ===")
+    for c in candidates:
+        lines.append(
+            f"id={c['id']} | {c['label']} | 回收≈{c.get('reclaim_gb',0)}GB "
+            f"({c.get('reclaim_kind','')}) | 預設風險={c['risk']} | {c['reason']}"
+        )
+    return "\n".join(lines)
+
+
+def _extract_json(text: str) -> dict | None:
+    m = _re.search(r"\{.*\}", text or "", _re.DOTALL)
+    if not m:
+        return None
+    try:
+        return _json.loads(m.group(0))
+    except _json.JSONDecodeError:
+        return None
+
+
+def plan_review(candidates: list[dict], context: dict,
+                which: str | None = None, timeout: float = 150.0) -> dict:
+    """Ask the CLI to triage candidates. Returns {ok, summary, items} or a
+    graceful fallback (ok=False) so the app can still show rule-based defaults."""
+    which = which or preferred()
+    if not which or not candidates:
+        return {"ok": False, "error": "no-cli-or-candidates"}
+    res = _run_cli(which, build_plan_prompt(candidates, context), timeout)
+    if not res.get("ok"):
+        return {"ok": False, "error": res.get("error", "cli-failed")}
+    data = _extract_json(res.get("text", ""))
+    if not data or "items" not in data:
+        return {"ok": False, "error": "bad-json", "raw": res.get("text", "")[:400]}
+    return {"ok": True, "engine": res.get("engine"),
+            "summary": data.get("summary", ""), "items": data.get("items", [])}

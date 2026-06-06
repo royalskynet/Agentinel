@@ -123,6 +123,34 @@ main { flex: 1; overflow: auto; padding: 16px 18px 60px; }
 .deep-file .num { min-width: 80px; color: var(--warn); font-variant-numeric: tabular-nums; }
 .deep-file .fp { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* ---- plan (Phase 2) ---- */
+.plan-summary { background: var(--panel-2); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; font-size: 13px; line-height: 1.6; }
+.plan-summary .ai-tag { color: var(--accent); font-weight: 600; margin-right: 6px; }
+.plan-list { display: flex; flex-direction: column; gap: 7px; }
+.plan-item { display: flex; gap: 12px; align-items: flex-start; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 11px 14px; }
+.plan-item input[type=checkbox] { margin-top: 3px; width: 16px; height: 16px; cursor: pointer; accent-color: var(--accent); }
+.plan-item .pi-main { flex: 1; }
+.plan-item .pi-label { font-weight: 600; }
+.plan-item .pi-reason { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.plan-item .pi-ai { color: #9cc8ff; font-size: 12px; margin-top: 3px; }
+.plan-item .pi-ai::before { content: "🤖 "; }
+.plan-item .pi-right { text-align: right; white-space: nowrap; }
+.plan-item .pi-reclaim { font-weight: 700; font-variant-numeric: tabular-nums; }
+.risk-badge { display: inline-block; font-size: 10px; padding: 2px 7px; border-radius: 4px; margin-top: 5px; }
+.risk-safe { background: #16341f; color: #7ee2a0; }
+.risk-low { background: #16314f; color: #9cc8ff; }
+.risk-medium { background: #4a3a12; color: #f0cd7a; }
+.risk-high { background: #4a1b18; color: #ffb4ae; }
+.plan-footer { position: sticky; bottom: 0; display: flex; justify-content: space-between; align-items: center; gap: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 12px 16px; margin-top: 14px; box-shadow: 0 -4px 14px rgba(0,0,0,.3); }
+.plan-sel-total { font-weight: 600; }
+.plan-results { margin-top: 14px; display: flex; flex-direction: column; gap: 5px; }
+.plan-result { display: flex; gap: 10px; font-size: 12px; padding: 7px 12px; border-radius: 6px; background: var(--panel); border: 1px solid var(--line); }
+.plan-result.ok { border-left: 3px solid var(--ok); }
+.plan-result.fail { border-left: 3px solid var(--crit); }
+.plan-result .pr-ico { width: 16px; }
+.plan-result .pr-msg { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-freed { font-size: 14px; font-weight: 700; color: var(--ok); padding: 10px 2px; }
+
 /* ---- findings ---- */
 .findings { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; }
 .finding {

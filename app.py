@@ -18,7 +18,7 @@ import time
 
 import webview
 
-from agent_monitor import engine, actions, ai, disk
+from agent_monitor import engine, actions, ai, disk, plan
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 UI = os.path.join(HERE, "ui", "index.html")
@@ -53,6 +53,11 @@ class Api:
         self._disk = {"state": "none", "data": None, "ts": None}
         self._deep = {"state": "none", "data": None}
         self._deep_prog = {"dirs": 0}
+
+        # action-plan engine (Phase 2)
+        self._plan_lock = threading.Lock()
+        self._plan = {"state": "none"}
+        self._plan_exec = {"state": "none"}
 
     # ---- read-only ----
     def snapshot(self, include_noise: bool = False) -> dict:
@@ -186,6 +191,82 @@ class Api:
         if r.get("state") == "scanning":
             r["progress"] = self._deep_prog.get("dirs", 0)
         return r
+
+    # ---- action plan (Phase 2) ----
+    def plan_build(self) -> dict:
+        with self._plan_lock:
+            if self._plan.get("state") == "building":
+                return {"state": "building"}
+            self._plan = {"state": "building"}
+        engine_name = self._engine
+
+        def worker():
+            try:
+                ram = self.monitor.snapshot()
+                dsk = disk.scan(record_history=False)
+                cands = plan.build_candidates(ram, dsk)
+                context = {"system": ram.get("system", {}), "drives": dsk.get("drives", [])}
+                review = ai.plan_review(cands, context, which=engine_name)
+                summary = ""
+                if review.get("ok"):
+                    summary = review.get("summary", "")
+                    by_id = {it.get("id"): it for it in review.get("items", [])}
+                    for c in cands:
+                        it = by_id.get(c["id"])
+                        if it:
+                            if isinstance(it.get("recommend"), bool):
+                                c["recommend"] = it["recommend"]
+                            if it.get("risk") in ("safe", "low", "medium", "high"):
+                                c["risk"] = it["risk"]
+                            if it.get("note"):
+                                c["ai_note"] = it["note"]
+                with self._plan_lock:
+                    self._plan = {"state": "done", "candidates": cands,
+                                  "summary": summary, "ai_ok": review.get("ok", False),
+                                  "engine": engine_name}
+            except Exception as e:  # noqa: BLE001
+                with self._plan_lock:
+                    self._plan = {"state": "error", "error": str(e)}
+
+        threading.Thread(target=worker, daemon=True).start()
+        return {"state": "building"}
+
+    def plan_status(self) -> dict:
+        with self._plan_lock:
+            return dict(self._plan)
+
+    def plan_execute(self, ids: list) -> dict:
+        ids = set(ids or [])
+        with self._plan_lock:
+            cands = self._plan.get("candidates", []) if self._plan.get("state") == "done" else []
+            selected = [c for c in cands if c["id"] in ids]
+            if not selected:
+                return {"state": "error", "error": "沒有選取的動作"}
+            self._plan_exec = {"state": "running", "total": len(selected),
+                               "done": 0, "results": []}
+
+        def worker():
+            c_before = plan.free_gb("C:\\")
+            results = []
+            for i, c in enumerate(selected):
+                r = plan.execute_action(c)
+                results.append({"id": c["id"], "label": c["label"],
+                                "ok": r.get("ok"), "message": r.get("message", "")})
+                with self._plan_lock:
+                    self._plan_exec = {"state": "running", "total": len(selected),
+                                       "done": i + 1, "results": list(results)}
+            c_after = plan.free_gb("C:\\")
+            with self._plan_lock:
+                self._plan_exec = {"state": "done", "total": len(selected),
+                                   "done": len(selected), "results": results,
+                                   "freed_gb": round(c_after - c_before, 2)}
+
+        threading.Thread(target=worker, daemon=True).start()
+        return {"state": "running"}
+
+    def plan_exec_status(self) -> dict:
+        with self._plan_lock:
+            return dict(self._plan_exec)
 
     def _find_proc(self, pid: int) -> dict | None:
         data = self.monitor.snapshot(include_noise=True)

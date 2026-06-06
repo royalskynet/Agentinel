@@ -45,6 +45,7 @@
   <nav class="tabs">
     <button class="tab active" data-view="procs">🧠 程序 / 記憶體</button>
     <button class="tab" data-view="disk">💾 磁碟 / 儲存</button>
+    <button class="tab" data-view="plan">🤖 清理計畫</button>
   </nav>
 
   <main>
@@ -93,6 +94,21 @@
         <div class="deep-files-title">最大單一檔案(&gt;1GB)</div>
         <div id="deepFiles" class="deep-files"></div>
       </div>
+    </div>
+
+    <!-- ===== 🤖 清理計畫 (Phase 2) ===== -->
+    <div id="viewPlan" class="view" hidden>
+      <div class="disk-bar">
+        <div class="deep-hint">🤖 Agent 掃描 RAM + 磁碟,提出一份清理計畫。<b>數字是實測、AI 只負責判斷,你勾選才執行。</b></div>
+        <button class="btn ai" id="planBuildBtn">⚡ 產生清理計畫</button>
+      </div>
+      <div id="planSummary" class="plan-summary" hidden></div>
+      <div id="planList" class="plan-list"></div>
+      <div id="planFooter" class="plan-footer" hidden>
+        <div id="planSelTotal" class="plan-sel-total">已選 0 項 · 預估回收 0 GB</div>
+        <button class="btn danger" id="planRunBtn">▶ 執行選取的動作</button>
+      </div>
+      <div id="planResults" class="plan-results"></div>
     </div>
   </main>
 
