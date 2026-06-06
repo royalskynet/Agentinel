@@ -334,3 +334,51 @@ def plan_review(candidates: list[dict], context: dict,
         return {"ok": False, "error": "bad-json", "raw": res.get("text", "")[:400]}
     return {"ok": True, "engine": res.get("engine"),
             "summary": data.get("summary", ""), "items": data.get("items", [])}
+
+
+# ---------------------------------------------------------------------------
+# AI assessment — replaces the crude rule-engine findings with contextual ones.
+# Runs on a SEPARATE, slower cadence than the table refresh (manual / interval),
+# so we never call the CLI every few seconds.
+# ---------------------------------------------------------------------------
+_ASSESS_PRIMER = (
+    "你是本機資源分析助手。根據下面的系統快照(含規則引擎的初步標記,可能有誤),"
+    "重新判斷『真正值得使用者注意』的問題。重點關注:AI agent 記憶體洩漏、殭屍/孤兒程序、"
+    "同專案重複殘留的 agent session、以及失控的大佔用者(含非 agent,如某個吃爆記憶體的 dev server)。\n"
+    "務必正確辨識系統程序(Memory Compression、dwm、svchost、System、Registry、瀏覽器本體等)"
+    "—— 這些通常是正常的,不要誤判成『忘了關的 session』或洩漏。寧可少報也不要亂報。\n"
+    "只輸出 JSON,不要任何其他文字,格式如下:\n"
+    '{"findings":[{"severity":"critical|warn|info","title":"短標題",'
+    '"detail":"一兩句:為什麼值得注意 + 建議怎麼做","pids":[相關PID數字],'
+    '"action":"kill|kill-tree|review|none"}]}\n'
+    "沒有值得注意的問題時,findings 給空陣列 []。"
+)
+
+
+def assess(snapshot: dict, which: str | None = None, timeout: float = 150.0) -> dict:
+    """Ask the CLI to write contextual findings. Returns {ok, findings, engine}
+    or {ok: False} so the UI can fall back to the rule-engine findings."""
+    which = which or preferred()
+    if not which:
+        return {"ok": False, "error": "找不到可用的 AI CLI。"}
+    prompt = _ASSESS_PRIMER + "\n\n" + build_system_context(snapshot)
+    res = _run_cli(which, prompt, timeout)
+    if not res.get("ok"):
+        return {"ok": False, "error": res.get("error", "cli-failed")}
+    data = _extract_json(res.get("text", ""))
+    if data is None or "findings" not in data:
+        return {"ok": False, "error": "bad-json", "raw": res.get("text", "")[:400]}
+    # keep only well-formed findings
+    clean = []
+    for f in data.get("findings", []):
+        if not isinstance(f, dict) or not f.get("title"):
+            continue
+        clean.append({
+            "severity": f.get("severity") if f.get("severity") in ("critical", "warn", "info") else "info",
+            "rule": "ai",
+            "title": str(f.get("title", ""))[:120],
+            "detail": str(f.get("detail", ""))[:400],
+            "pids": [int(p) for p in f.get("pids", []) if isinstance(p, (int, float, str)) and str(p).isdigit()],
+            "action": f.get("action") if f.get("action") in ("kill", "kill-tree", "review", "none") else "review",
+        })
+    return {"ok": True, "engine": res.get("engine"), "findings": clean}

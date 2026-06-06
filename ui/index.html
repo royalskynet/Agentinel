@@ -51,6 +51,18 @@
   <main>
     <!-- ===== 程序 / 記憶體 ===== -->
     <div id="viewProcs" class="view">
+      <div class="find-bar">
+        <div class="find-source" id="findSource">異常偵測:規則引擎(即時)</div>
+        <div class="find-ctrls">
+          <select id="assessAuto" class="engine-select" title="AI 自動評估間隔(不影響表格刷新)">
+            <option value="0">AI 自動評估:關閉</option>
+            <option value="120">每 2 分鐘</option>
+            <option value="300">每 5 分鐘</option>
+            <option value="600">每 10 分鐘</option>
+          </select>
+          <button class="btn ai" id="assessBtn">🤖 AI 評估</button>
+        </div>
+      </div>
       <section id="findings" class="findings"></section>
       <section class="table-wrap">
         <div class="table-head">

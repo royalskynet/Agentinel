@@ -85,27 +85,99 @@ function render(d) {
   $("cpuVal").textContent = s.cpu_pct + "%";
   $("swapVal").textContent = `${s.swap_used_gb} / ${s.swap_total_gb} GB`;
 
-  // ---- findings ----
-  lastFlags = {};
-  const fc = $("findings");
-  fc.innerHTML = "";
-  if (!d.findings.length) {
-    fc.innerHTML = `<div class="empty-findings">✓ 目前沒有偵測到異常。</div>`;
-  } else {
-    for (const f of d.findings) {
-      for (const pid of f.pids) {
-        // keep the most severe flag per pid
-        const rank = { critical: 0, warn: 1, info: 2 };
-        if (!(pid in lastFlags) || rank[f.severity] < rank[lastFlags[pid]])
-          lastFlags[pid] = f.severity;
-      }
-      fc.appendChild(findingEl(f));
-    }
-  }
+  // ---- findings (rule vs AI source) ----
+  lastData = d;
+  renderFindings();
 
   // ---- process list ----
   lastProcs = d.processes || [];
   renderProcs();
+}
+
+// Findings come from two sources at different cadences: the rule engine (every
+// 5s refresh, instant but crude) and the AI assessment (manual/interval, smarter
+// but slow). Once an AI assessment exists we show it; otherwise rule findings.
+let lastData = null;
+let aiFindings = null;   // {findings, ts, engine} | null
+
+function activeFindings() {
+  if (aiFindings) return aiFindings.findings;
+  return (lastData && lastData.findings) || [];
+}
+
+function renderFindings() {
+  const fs = activeFindings();
+  // process-row severity dots come from whichever source is active
+  lastFlags = {};
+  const rank = { critical: 0, warn: 1, info: 2 };
+  for (const f of fs) {
+    for (const pid of f.pids || []) {
+      if (!(pid in lastFlags) || rank[f.severity] < rank[lastFlags[pid]])
+        lastFlags[pid] = f.severity;
+    }
+  }
+  // source label
+  const src = $("findSource");
+  if (aiFindings) {
+    src.className = "find-source ai";
+    src.textContent = `異常偵測:🤖 AI 評估 · ${fmtClock(aiFindings.ts)} · ${relTime(aiFindings.ts)} · ${aiFindings.engine || ""}`;
+  } else {
+    src.className = "find-source";
+    src.textContent = "異常偵測:規則引擎(即時)";
+  }
+  // cards
+  const fc = $("findings");
+  fc.innerHTML = "";
+  if (!fs.length) {
+    fc.innerHTML = `<div class="empty-findings">✓ 目前沒有偵測到異常。</div>`;
+  } else {
+    for (const f of fs) fc.appendChild(findingEl(f));
+  }
+}
+
+function fmtClock(epochSec) {
+  return new Date(epochSec * 1000).toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit" });
+}
+function relTime(epochSec) {
+  const s = Date.now() / 1000 - epochSec;
+  if (s < 60) return Math.round(s) + " 秒前";
+  if (s < 3600) return Math.round(s / 60) + " 分前";
+  if (s < 86400) return Math.round(s / 3600) + " 小時前";
+  return Math.round(s / 86400) + " 天前";
+}
+
+// ---- AI findings assessment: separate cadence (manual button / chosen interval),
+// never tied to the 5s table refresh ----
+let assessPoll = null, assessTimer = null;
+$("assessBtn").addEventListener("click", runAssess);
+$("assessAuto").addEventListener("change", (e) => {
+  const sec = Number(e.target.value);
+  if (assessTimer) { clearInterval(assessTimer); assessTimer = null; }
+  if (sec > 0) { assessTimer = setInterval(runAssess, sec * 1000); runAssess(); }
+});
+
+async function runAssess() {
+  const a = await api();
+  const btn = $("assessBtn");
+  btn.disabled = true;
+  $("findSource").className = "find-source ai";
+  $("findSource").innerHTML = `異常偵測:<span class="spin"></span> 🤖 AI 評估中…`;
+  await a.assess_run();
+  if (assessPoll) clearInterval(assessPoll);
+  assessPoll = setInterval(async () => {
+    const r = await a.assess_get();
+    if (r.state === "running") return;
+    clearInterval(assessPoll); assessPoll = null;
+    btn.disabled = false;
+    if (r.state === "done") {
+      aiFindings = { findings: r.findings || [], ts: r.ts, engine: r.engine };
+    } else {
+      aiFindings = null;
+      toast("AI 評估失敗:" + (r.error || ""), "err");
+    }
+    renderFindings();
+    renderProcs();   // refresh severity dots from the new source
+  }, 1500);
 }
 
 // ---- sortable process table ----

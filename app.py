@@ -45,6 +45,8 @@ class Api:
         self._ai_lock = threading.Lock()
         # conversational AI per scope ("system" or "pid:N") — keeps a transcript
         self._chats: dict[str, dict] = {}
+        # AI findings assessment (separate, slower cadence than table refresh)
+        self._assess = {"state": "none"}
         # which CLI to use for analysis; user can switch (e.g. claude <-> codex)
         self._engine = ai.preferred()
 
@@ -147,6 +149,32 @@ class Api:
         with self._ai_lock:
             self._chats.pop(scope, None)
         return {"ok": True}
+
+    # ---- AI findings assessment (manual / interval — NOT every refresh) ----
+    def assess_run(self) -> dict:
+        with self._ai_lock:
+            if self._assess.get("state") == "running":
+                return {"state": "running"}
+            self._assess = {"state": "running"}
+        engine_name = self._engine
+
+        def worker():
+            snap = self.monitor.snapshot()
+            res = ai.assess(snap, which=engine_name)
+            with self._ai_lock:
+                if res.get("ok"):
+                    self._assess = {"state": "done", "findings": res.get("findings", []),
+                                    "engine": res.get("engine"), "ts": time.time()}
+                else:
+                    self._assess = {"state": "error", "error": res.get("error", "失敗"),
+                                    "ts": time.time()}
+
+        threading.Thread(target=worker, daemon=True).start()
+        return {"state": "running"}
+
+    def assess_get(self) -> dict:
+        with self._ai_lock:
+            return dict(self._assess)
 
     # ---- disk / storage ----
     def disk_drives(self) -> dict:

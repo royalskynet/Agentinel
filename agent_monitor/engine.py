@@ -425,15 +425,21 @@ class Monitor:
                     [p.pid], "kill-tree",
                 ))
 
-        # 2) idle resource hog: lots of RAM, ~no CPU, old
+        # 2) idle agent session: an AGENT CLI sitting idle with lots of RAM.
+        # Scoped to agent-session categories only — otherwise Windows system
+        # processes (Memory Compression, dwm…) and browsers get mislabelled as
+        # "forgotten sessions", which is exactly the kind of dumb false positive
+        # the rule engine is bad at. The AI assessment layer handles nuance.
+        idle_cats = ("claude-code", "termhive", "codex", "gemini-cli",
+                     "opencode", "hermes", "python-agent")
         for p in procs:
-            if p.mem_mb >= 1500 and p.cpu < 1.0 and p.age_hr >= 6 and p.category != "claude-desktop":
+            if p.category in idle_cats and p.mem_mb >= 1000 and p.cpu < 1.0 and p.age_hr >= 6:
                 if not any(p.pid in f.pids for f in out):
                     out.append(Finding(
-                        "warn", "idle-hog",
-                        f"閒置卻佔用大量記憶體:{p.label}",
-                        f"PID {p.pid} 佔 {p.mem_mb:.0f} MB 但 CPU 幾乎為 0,已 {p.age_hr:.0f} 小時。"
-                        f"可能是忘了關的 session。",
+                        "info", "idle-session",
+                        f"閒置 session:{p.label}",
+                        f"PID {p.pid} 佔 {p.mem_mb:.0f} MB 但 CPU 幾乎為 0,已 {p.age_hr:.0f} 小時,"
+                        f"可能是忘了關的 agent session。",
                         [p.pid], "review",
                     ))
 
