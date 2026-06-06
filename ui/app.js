@@ -99,6 +99,7 @@ function render(d) {
 // but slow). Once an AI assessment exists we show it; otherwise rule findings.
 let lastData = null;
 let aiFindings = null;   // {findings, ts, engine} | null
+let assessing = false;   // an AI assessment is currently running
 
 function activeFindings() {
   if (aiFindings) return aiFindings.findings;
@@ -106,6 +107,18 @@ function activeFindings() {
 }
 
 function renderFindings() {
+  const fc = $("findings");
+  const src = $("findSource");
+
+  // First-ever AI assessment in progress → show a message, NOT the rule version.
+  if (assessing && !aiFindings) {
+    lastFlags = {};
+    src.className = "find-source ai";
+    src.textContent = "異常偵測";
+    fc.innerHTML = `<div class="empty-findings"><span class="spin"></span> AI 正在進行第一次分析…(可能需數十秒)</div>`;
+    return;
+  }
+
   const fs = activeFindings();
   // process-row severity dots come from whichever source is active
   lastFlags = {};
@@ -117,16 +130,15 @@ function renderFindings() {
     }
   }
   // source label
-  const src = $("findSource");
   if (aiFindings) {
     src.className = "find-source ai";
-    src.textContent = `異常偵測:🤖 AI 評估 · ${fmtClock(aiFindings.ts)} · ${relTime(aiFindings.ts)} · ${aiFindings.engine || ""}`;
+    src.textContent = `異常偵測:AI 評估 · ${fmtClock(aiFindings.ts)} · ${relTime(aiFindings.ts)} · ${aiFindings.engine || ""}`
+      + (assessing ? " · 更新中…" : "");
   } else {
     src.className = "find-source";
     src.textContent = "異常偵測:規則引擎(即時)";
   }
   // cards
-  const fc = $("findings");
   fc.innerHTML = "";
   if (!fs.length) {
     fc.innerHTML = `<div class="empty-findings">✓ 目前沒有偵測到異常。</div>`;
@@ -160,8 +172,8 @@ async function runAssess() {
   const a = await api();
   const btn = $("assessBtn");
   btn.disabled = true;
-  $("findSource").className = "find-source ai";
-  $("findSource").innerHTML = `異常偵測:<span class="spin"></span> 🤖 AI 評估中…`;
+  assessing = true;
+  renderFindings();   // shows "first analysis" message, or "更新中…" if re-assessing
   await a.assess_run();
   if (assessPoll) clearInterval(assessPoll);
   assessPoll = setInterval(async () => {
@@ -169,11 +181,11 @@ async function runAssess() {
     if (r.state === "running") return;
     clearInterval(assessPoll); assessPoll = null;
     btn.disabled = false;
+    assessing = false;
     if (r.state === "done") {
       aiFindings = { findings: r.findings || [], ts: r.ts, engine: r.engine };
     } else {
-      aiFindings = null;
-      toast("AI 評估失敗:" + (r.error || ""), "err");
+      toast("AI 評估失敗:" + (r.error || ""), "err");   // keep prior findings (or rule fallback)
     }
     renderFindings();
     renderProcs();   // refresh severity dots from the new source
@@ -748,6 +760,10 @@ function renderResultRows(results) {
 let firstDataSeen = false;
 (async () => {
   await initEngine();
+  // AI-first findings: if an engine exists, mark "assessing" up-front so the
+  // findings panel shows "AI 正在進行第一次分析…" from the first render — never
+  // the rule version as a placeholder.
+  if (currentEngine) assessing = true;
   await refresh();
   // poll quickly until the first real snapshot arrives (warm-up done),
   // then settle into the normal slower cadence
@@ -755,10 +771,10 @@ let firstDataSeen = false;
     if (firstDataSeen) {
       clearInterval(warm);
       scheduleLoop();
-      // AI-first findings: kick off one assessment automatically on startup
-      // (rule findings already showing as the instant placeholder). After this
-      // it's manual / chosen-interval only — never tied to the table refresh.
+      // run the one automatic assessment now that the snapshot is warm. After
+      // this it's manual / chosen-interval only — never tied to table refresh.
       if (currentEngine) runAssess();
+      else renderFindings();   // no engine → fall back to rule findings
     } else {
       await refresh();
     }
