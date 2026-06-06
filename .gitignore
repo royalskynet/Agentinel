@@ -17,3 +17,10 @@ data/
 Thumbs.db
 .idea/
 .vscode/
+
+# debug artifacts
+_*.py
+_*.log
+*_debug.log
+bridge_test.log
+_ok.txt
