@@ -84,6 +84,9 @@ body{background:var(--surface);color:var(--text);padding:14px;
 .icon-btn:hover{background:var(--hover);color:var(--text);}
 .spark-line{fill:none;stroke-width:2;vector-effect:non-scaling-stroke;}
 .spark-fill{opacity:.14;}
+.mini-x{width:24px;height:24px;border:none;background:none;color:var(--muted-solid);
+  border-radius:6px;cursor:pointer;font-size:13px;flex:none;}
+.mini-x:hover{background:var(--hover);color:var(--text);}
 </style>
 </head>
 <body>
@@ -93,6 +96,7 @@ body{background:var(--surface);color:var(--text);padding:14px;
       <div><div class="title">Agentinel</div><div class="sub">resource sentinel</div></div>
     </div>
     <span class="status ok" id="status"><i></i><span id="statusTxt">All clear</span></span>
+    <button class="mini-x" id="closeBtn" title="Hide (still in tray)">✕</button>
   </div>
 
   <div class="tiles">
@@ -185,7 +189,7 @@ document.addEventListener("click", async (e)=>{
   if(k){ const a=await api(); await a.kill(Number(k)); tick(); }
 });
 $("openBtn").addEventListener("click", async ()=>{ const a=await api(); a.open_dashboard(); });
-window.addEventListener("blur", async ()=>{ const a=await api(); if(a.hide_panel) a.hide_panel(); });
+$("closeBtn").addEventListener("click", async ()=>{ const a=await api(); if(a.hide_panel) a.hide_panel(); });
 $("themeBtn").addEventListener("click", ()=>{
   const cur=document.documentElement.getAttribute("data-theme");
   document.documentElement.setAttribute("data-theme", cur==="dark"?"light":"dark");

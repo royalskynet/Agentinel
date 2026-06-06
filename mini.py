@@ -54,6 +54,7 @@ class MiniApi:
         self.monitor = engine.Monitor()
         self.monitor.scan()          # prime cpu counters
         self.window = None           # set after window creation
+        self.visible = True          # window starts shown
 
     def mini_snapshot(self) -> dict:
         snap = self.monitor.snapshot()
@@ -82,6 +83,7 @@ class MiniApi:
         try:
             if self.window:
                 self.window.hide()
+                self.visible = False
         except Exception:  # noqa: BLE001
             pass
 
@@ -110,17 +112,19 @@ def main():
     window = webview.create_window(
         "Agentinel Mini", url=MINI_UI, js_api=api,
         width=W, height=H, x=x, y=y,
-        frameless=True, easy_drag=False, resizable=False,
-        on_top=True, hidden=True,
+        frameless=True, easy_drag=True, resizable=False,
+        on_top=True, hidden=False,        # show on launch so it's obviously running
     )
     api.window = window
-    state = {"visible": False}
 
     def toggle(icon=None, item=None):
-        if state["visible"]:
-            window.hide(); state["visible"] = False
-        else:
-            window.show(); state["visible"] = True
+        try:
+            if api.visible:
+                window.hide(); api.visible = False
+            else:
+                window.show(); api.visible = True
+        except Exception as e:  # noqa: BLE001
+            print(f"[tray] toggle error: {e!r}", flush=True)
 
     def open_dash(icon=None, item=None):
         api.open_dashboard()
@@ -131,13 +135,6 @@ def main():
         except Exception:  # noqa: BLE001
             pass
         os._exit(0)
-
-    # keep window state in sync if hidden via blur
-    def _shown():
-        state["visible"] = True
-    def _hidden():
-        state["visible"] = False
-    window.events.shown += _shown
 
     menu = pystray.Menu(
         pystray.MenuItem("Show / hide panel", toggle, default=True),
