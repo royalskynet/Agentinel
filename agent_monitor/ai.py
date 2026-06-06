@@ -17,20 +17,65 @@ import subprocess
 import sys
 
 
+# ---------------------------------------------------------------------------
+# Engine dispatch table — the source of truth for which AI CLIs we know how
+# to drive. Adding a new engine = one entry here + one _invoke_* function.
+#
+# Insertion order is the fallback priority used by preferred():
+#   claude → codex → gemini → opencode
+# We picked this order because (a) claude/codex are the most reliable for the
+# non-interactive print pattern we depend on, (b) gemini's headless mode is
+# documented and stable, (c) opencode is wildly popular OSS but its
+# non-interactive pipeline has known quirks (see opencode#13851).
+# ---------------------------------------------------------------------------
+def _invoke_claude(path: str, prompt: str, on_win: bool):
+    # Windows: claude is a .CMD shim, must go through cmd.exe; prompt via stdin
+    # to sidestep argv quoting hell. Unix: list form, stdin too.
+    if on_win:
+        return "claude -p", prompt, True
+    return [path, "-p"], prompt, False
+
+
+def _invoke_codex(path: str, prompt: str, on_win: bool):
+    if on_win:
+        return "codex exec -", prompt, True
+    return [path, "exec", "-"], prompt, False
+
+
+def _invoke_gemini(path: str, prompt: str, on_win: bool):
+    # gemini in headless mode reads from stdin when invoked with no prompt arg
+    # (verified at google-gemini.github.io/gemini-cli/docs/cli/headless.html)
+    if on_win:
+        return "gemini", prompt, True
+    return [path], prompt, False
+
+
+def _invoke_opencode(path: str, prompt: str, on_win: bool):
+    # opencode wants the prompt as a positional arg (`opencode run <prompt>`);
+    # stdin piping is documented broken (issue #13851). list-form sidesteps
+    # any shell quoting concerns with multi-line prompts.
+    return [path, "run", prompt], None, False
+
+
+ENGINES: dict[str, dict] = {
+    "claude":   {"label": "Claude Code", "bin": "claude",   "invoke": _invoke_claude},
+    "codex":    {"label": "Codex CLI",   "bin": "codex",    "invoke": _invoke_codex},
+    "gemini":   {"label": "Gemini CLI",  "bin": "gemini",   "invoke": _invoke_gemini},
+    "opencode": {"label": "OpenCode",    "bin": "opencode", "invoke": _invoke_opencode},
+}
+
+
 def detect_cli() -> dict:
-    """Return which agent CLIs are available on PATH (path or None)."""
-    return {
-        "claude": shutil.which("claude"),
-        "codex": shutil.which("codex"),
-    }
+    """Return {engine_name: path_or_None} for every engine in the dispatch table."""
+    return {name: shutil.which(meta["bin"]) for name, meta in ENGINES.items()}
 
 
 def preferred() -> str | None:
+    """First engine that's installed, in ENGINES insertion order."""
     cli = detect_cli()
-    if cli["claude"]:
-        return "claude"
-    if cli["codex"]:
-        return "codex"
+    for name in ENGINES:
+        if cli[name]:
+            return name
     return None
 
 
@@ -38,12 +83,15 @@ def preferred() -> str | None:
 # Prompt builders
 # ---------------------------------------------------------------------------
 _SYSTEM_PRIMER = (
-    "你是一個本機資源治理助手,正在協助使用者管理他電腦上同時執行的多個 AI agent "
-    "(Claude Code / Codex CLI、MCP server、dev server 等)。以下提供目前的系統快照與"
-    "規則引擎已標記的異常。請用繁體中文,精簡地:\n"
+    "你是一個本機資源治理助手,正在協助使用者管理他電腦上的執行中程序。**重點**關注同時"
+    "運行的多個 AI agent(Claude Code / Codex / Gemini / OpenCode / Hermes、MCP server、"
+    "dev server 等),但也要看其他大佔用的程序(瀏覽器、Slack、Docker container、忘關的"
+    "工具等)— 真正的資源問題不限於 agent。\n"
+    "以下提供目前的系統快照與規則引擎已標記的異常。請用繁體中文,精簡地:\n"
     "1) 用一兩句總結現在最該注意什麼;\n"
     "2) 針對每個值得處理的項目,指出 PID、原因、以及建議動作(關閉 / 暫停 / 保留 / 觀察);\n"
-    "3) 若有疑似洩漏或重複殘留 session,明確指出可安全回收哪些、哪些建議保留。\n"
+    "3) 若有疑似洩漏、重複殘留 session、或非 agent 的大資源消耗者,明確指出可安全回收哪些、"
+    "哪些建議保留。\n"
     "重要:你只負責建議,不要假裝已經執行任何動作。所有實際操作由使用者按鈕決定。\n"
 )
 
@@ -78,7 +126,7 @@ def build_system_prompt(snapshot: dict) -> str:
     else:
         lines.append("(無)")
     lines.append("")
-    lines.append("=== 目前 agent 程序 (前 20,依記憶體排序) ===")
+    lines.append("=== 目前 top 20 程序 (依記憶體排序) ===")
     for p in procs:
         lines.append(
             f"PID {p['pid']} | {p['label']} | {p['category']} | "
@@ -86,6 +134,15 @@ def build_system_prompt(snapshot: dict) -> str:
             f"parent={p['parent_name']}({'alive' if p['parent_alive'] else 'GONE'}) | "
             f"ports={p['ports']}"
         )
+        # Include the command line for any process whose label doesn't already
+        # identify it — this is what lets the AI resolve mystery processes (e.g.
+        # a non-agent showing label '2.1.152') without having to ask the user
+        # to run `ps`. Heavy non-agents now carry cmdline via engine.py.
+        cmd = (p.get("cmdline") or "").strip()
+        if cmd and cmd != p.get("name") and cmd != p.get("label"):
+            if len(cmd) > 240:
+                cmd = cmd[:240] + "…"
+            lines.append(f"    cmdline: {cmd}")
     return "\n".join(lines)
 
 
@@ -108,28 +165,26 @@ def build_process_prompt(p: dict) -> str:
 # CLI runner
 # ---------------------------------------------------------------------------
 def _run_cli(which: str, prompt: str, timeout: float) -> dict:
-    path = shutil.which(which)
+    meta = ENGINES.get(which)
+    if not meta:
+        return {"ok": False, "error": f"未知引擎:{which}"}
+    path = shutil.which(meta["bin"])
     if not path:
         return {"ok": False, "error": f"{which} 不在 PATH 上。"}
 
-    # Feed the prompt via STDIN to sidestep all command-line quoting/newline
-    # problems — critical on Windows where the CLI is a .CMD shim run via cmd.exe.
     on_win = sys.platform.startswith("win")
-    if which == "claude":
-        cmd = "claude -p" if on_win else [path, "-p"]
-    else:  # codex
-        cmd = "codex exec -" if on_win else [path, "exec", "-"]
+    cmd, stdin_input, shell = meta["invoke"](path, prompt, on_win)
 
     try:
         proc = subprocess.run(
             cmd,
-            input=prompt,
+            input=stdin_input,
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
-            shell=on_win,
+            shell=shell,
             cwd=os.path.expanduser("~"),
         )
     except subprocess.TimeoutExpired:

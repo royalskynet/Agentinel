@@ -37,6 +37,8 @@ CATEGORIES = {
     "claude-code":   Category("claude-code", "Claude Code (CLI)"),
     "codex":         Category("codex", "Codex (CLI)"),
     "gemini-cli":    Category("gemini-cli", "Gemini CLI"),
+    "opencode":      Category("opencode", "OpenCode"),
+    "hermes":        Category("hermes", "Hermes Agent"),
     "termhive":      Category("termhive", "TermHive session"),
     "mcp-server":    Category("mcp-server", "MCP server"),
     "dev-server":    Category("dev-server", "Dev server"),
@@ -48,11 +50,14 @@ CATEGORIES = {
 }
 
 
-# Only these process names can possibly be an AI agent we track. Everything else
-# is skipped *before* we pay for cmdline()/cwd(), which is what makes scans cheap.
+# Names that get the full classification + cwd / cmdline lookup. Non-matching
+# processes are STILL included in scans (so the user sees Chrome / Slack /
+# Docker etc.), but with cheap minimal info — they're just background context,
+# not things we know how to label or apply agent-specific rules to.
 AGENT_NAME_HINTS = (
     "node", "claude", "codex", "python", "py", "ollama", "gemini",
     "bun", "deno", "npm", "npx", "electron", "tsx", "ts-node",
+    "opencode", "hermes",
 )
 
 
@@ -89,6 +94,16 @@ def _classify(name: str, cmdline: str) -> str:
         return "codex"
     if "@google/gemini" in c or "gemini-cli" in c:
         return "gemini-cli"
+    # OpenCode — Go binary or npm wrapper; match either the bare name or the
+    # signature path / package marker.
+    if n == "opencode" or n == "opencode.exe" or "@opencode" in c or \
+       re.search(r"[\\/\s]opencode([\s/\\]|$)", c):
+        return "opencode"
+    # Hermes Agent (NousResearch). Binary is usually `hermes`; multi-agent
+    # subagents show up with the same name + a session id in argv.
+    if n == "hermes" or n == "hermes.exe" or "hermes-agent" in c or \
+       re.search(r"[\\/\s]hermes([\s/\\]|$)", c):
+        return "hermes"
     if "ollama" in n:
         return "ollama"
     # MCP servers — node processes that speak Model Context Protocol
@@ -100,6 +115,25 @@ def _classify(name: str, cmdline: str) -> str:
                             "remix vite", "@remix-run", "remotion", "webpack",
                             "nodemon", "ng serve", "react-scripts")):
         return "dev-server"
+    # argv[0] fallback. Many agent CLIs overwrite their process title — Claude
+    # Code re-titles to its version string (e.g. "2.1.152"), so AGENT_NAME_HINTS
+    # misses it and the noise filter throws away a real agent session. Looking
+    # at the first cmdline token (the actual binary path/name) catches these.
+    toks = c.strip().split()
+    if toks:
+        arg0 = toks[0].rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower()
+        if arg0.endswith(".exe"):
+            arg0 = arg0[:-4]
+        if arg0 == "claude":
+            return "claude-code"
+        if arg0 == "codex":
+            return "codex"
+        if arg0 == "gemini":
+            return "gemini-cli"
+        if arg0 == "opencode":
+            return "opencode"
+        if arg0 == "hermes":
+            return "hermes"
     if "claude" in n:
         # bare claude.exe with no other markers -> treat as claude-code
         return "claude-code"
@@ -142,10 +176,18 @@ def _project_for(proc: "psutil.Process", cmdline: str) -> str | None:
     return None
 
 
-def _short_label(category: str, cmdline: str, project: str | None) -> str:
-    """A compact human label, e.g. 'vite:dev :3002' or 'claude · SuiXu'."""
+def _short_label(category: str, cmdline: str, project: str | None, name: str = "") -> str:
+    """A compact human label, e.g. 'vite:dev :3002' or 'claude · SuiXu'.
+
+    For non-agent processes (category="other" etc.), the OS-level process name
+    ("Safari", "Numbers", "com.apple.WebKit.WebContent") is the most useful
+    label — better than "Other · <cwd-basename>", since the cwd basename has
+    no project meaning for those.
+    """
     cat = CATEGORIES.get(category)
-    base = cat.label if cat else category
+    if not (cat and cat.is_agent):
+        return name or (cat.label if cat else category)
+    base = cat.label
     port = None
     pm = re.search(r"--port[ =](\d+)", cmdline or "") or re.search(r"-p[ =](\d{2,5})\b", cmdline or "")
     if pm:
@@ -228,7 +270,7 @@ class Monitor:
             "cmdline": cmdline,
             "category": category,
             "project": project,
-            "label": _short_label(category, cmdline, project),
+            "label": _short_label(category, cmdline, project, info["name"]),
         }
         self._static[pid] = st
         return st
@@ -266,7 +308,7 @@ class Monitor:
         self._ports_at = now
         return out
 
-    def scan(self, include_noise: bool = False) -> list[ProcInfo]:
+    def scan(self, include_noise: bool = True) -> list[ProcInfo]:
         with self._lock:
             return self._scan_locked(include_noise)
 
@@ -305,26 +347,35 @@ class Monitor:
 
         for p, info in raw:
             candidate = _is_candidate(info["name"])
-            # cheap skip: non-candidate names can't be agents — don't pay for
-            # cmdline()/cwd() unless the user explicitly wants the noise too.
-            if not candidate and not include_noise:
-                continue
             if not candidate:
-                # noise-mode passthrough: minimal info, no expensive lookups
-                ppid = info["ppid"]
-                results.append(ProcInfo(
-                    pid=info["pid"], ppid=ppid, name=info["name"],
-                    category="other", label=info["name"], project=None,
-                    mem_mb=round(_safe_mem(p), 1), cpu=0.0,
-                    age_hr=round((now - info["create_time"]) / 3600, 1),
-                    status="", parent_name=name_by_pid.get(ppid, "?"),
-                    parent_alive=ppid in live_pids,
-                    children=child_count.get(info["pid"], 0),
-                    ports=sorted(ports.get(info["pid"], [])), cmdline=info["name"]))
-                continue
+                mem_mb_quick = round(_safe_mem(p), 1)
+                # Light non-candidates: 30 MB menubar daemons are true noise.
+                # In agents-only mode skip them entirely (the original cheap
+                # skip); in noise mode keep them but don't pay for cmdline/cwd.
+                if mem_mb_quick < 200:
+                    if not include_noise:
+                        continue
+                    ppid = info["ppid"]
+                    results.append(ProcInfo(
+                        pid=info["pid"], ppid=ppid, name=info["name"],
+                        category="other", label=info["name"], project=None,
+                        mem_mb=mem_mb_quick, cpu=0.0,
+                        age_hr=round((now - info["create_time"]) / 3600, 1),
+                        status="", parent_name=name_by_pid.get(ppid, "?"),
+                        parent_alive=ppid in live_pids,
+                        children=child_count.get(info["pid"], 0),
+                        ports=sorted(ports.get(info["pid"], [])), cmdline=info["name"]))
+                    continue
+                # Heavy non-candidate — fall through to the static + classify
+                # path. This is what lets re-titled agents (Claude Code uses
+                # its version string as process title, so AGENT_NAME_HINTS
+                # misses it) get promoted to their real category, and even
+                # for plain Chrome / Slack it gives the AI prompt cmdline.
             static = self._static_for(p, info)
             category = static["category"]
             cat = CATEGORIES.get(category)
+            # In agents-only mode (include_noise=False), drop non-agent
+            # categories — e.g. a heavy Chrome promoted to "other" here.
             if not include_noise and cat and not cat.is_agent:
                 continue
             try:
@@ -387,9 +438,10 @@ class Monitor:
                     ))
 
         # 3) duplicate sessions: same project running many agent CLIs
+        dup_cats = ("claude-code", "termhive", "codex", "gemini-cli", "opencode", "hermes")
         groups: dict[tuple, list[ProcInfo]] = {}
         for p in procs:
-            if p.category in ("claude-code", "termhive", "codex") and p.project:
+            if p.category in dup_cats and p.project:
                 groups.setdefault((p.category, p.project), []).append(p)
         for (cat, project), members in groups.items():
             if len(members) > 2:
@@ -404,8 +456,9 @@ class Monitor:
                 ))
 
         # 4) stale sessions: agent CLIs alive for a very long time
+        stale_cats = ("claude-code", "termhive", "codex", "gemini-cli", "opencode", "hermes")
         for p in procs:
-            if p.category in ("claude-code", "termhive", "codex") and p.age_hr >= 48:
+            if p.category in stale_cats and p.age_hr >= 48:
                 if not any(p.pid in f.pids for f in out):
                     out.append(Finding(
                         "info", "stale",
@@ -439,11 +492,26 @@ class Monitor:
         return out
 
     # -- full snapshot for the UI ----------------------------------------
-    def snapshot(self, include_noise: bool = False) -> dict:
+    def snapshot(self, include_noise: bool = True, limit: int | None = None) -> dict:
+        """Full system snapshot.
+
+        `include_noise=True` (the new default) gives the user / AI a full-system
+        view, not just AI-agent processes — a resource sentinel should see the
+        Chrome / Slack / Docker tax too. When True the visible process list is
+        capped at the heaviest 100 by RAM so the UI doesn't drown; the findings
+        engine and the per-category counts still operate on the full list, so
+        rules and aggregates stay accurate even past the cap.
+
+        `include_noise=False` keeps the legacy focused mode (agents only). The
+        GUI still exposes this as a toggle for users who want the tight view.
+        """
         procs = self.scan(include_noise=include_noise)
         sysinfo = self.system()
+        # findings operate on the FULL list so a small duplicate session sitting
+        # at rank 120 by RAM still gets flagged.
         findings = self.findings(procs, sysinfo)
-        # group counts for the header
+        # group counts use the full list too — they're a header summary, not
+        # tied to whatever the visible cap is.
         by_cat: dict[str, dict] = {}
         for p in procs:
             g = by_cat.setdefault(p.category, {"count": 0, "mem_mb": 0.0,
@@ -452,10 +520,16 @@ class Monitor:
             g["mem_mb"] += p.mem_mb
         for g in by_cat.values():
             g["mem_mb"] = round(g["mem_mb"], 1)
+
+        if include_noise and limit is None:
+            limit = 100
+        visible = procs[:limit] if limit else procs
+
         return {
             "system": sysinfo,
             "groups": by_cat,
-            "processes": [asdict(p) for p in procs],
+            "processes": [asdict(p) for p in visible],
+            "total_processes": len(procs),
             "findings": [asdict(f) for f in findings],
             "ts": int(now_ms()),
         }

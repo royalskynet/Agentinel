@@ -1,2 +1,4 @@
 psutil>=5.9
 pywebview>=4.4
+rich>=13.0
+

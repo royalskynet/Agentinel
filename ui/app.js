@@ -15,7 +15,10 @@ const CAT_LABELS = {
 };
 
 let autoRefresh = true;
-let includeNoise = false;
+// Show the full process tree by default (Chrome / Slack / Docker etc., not just
+// AI agents). A resource sentinel should see the whole picture. Users who want
+// the focused agent-only view can flip the toggle in the header.
+let includeNoise = true;
 let timer = null;
 let lastFlags = {}; // pid -> severity, from findings
 

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Convenience wrapper so users can run `./agentinel scan` directly. Prefers the
+# venv next to the script (created by `python3 -m venv .venv`), falls back to
+# the system python3 if the venv hasn't been built yet.
+set -e
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PYTHON="$DIR/.venv/bin/python"
+[ -x "$PYTHON" ] || PYTHON="$(command -v python3)"
+exec "$PYTHON" -m agent_monitor "$@"
