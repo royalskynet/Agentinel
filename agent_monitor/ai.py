@@ -199,6 +199,30 @@ def build_process_prompt(p: dict) -> str:
     return _PROCESS_PRIMER + "\n\n" + build_process_context(p)
 
 
+def build_tree_context(node: dict) -> str:
+    """Flatten an agent process tree (with each node's command line) into text
+    the model can read — this is what lets it explain cryptic node/bun/cmd
+    children in plain language."""
+    lines = ["=== Agent 程序樹(含每個程序的命令列)==="]
+
+    def walk(n, depth):
+        idle = n.get("idle_min", 0)
+        idle_s = f"{idle/60:.1f}h" if idle >= 60 else f"{idle:.0f}m"
+        indent = "  " * depth + ("└─ " if depth else "")
+        lines.append(f"{indent}{n.get('label')} [{n.get('category')}] "
+                     f"PID {n.get('pid')} | {n.get('mem_mb')}MB | 閒置 {idle_s}")
+        cmd = (n.get("cmdline") or "").strip()
+        if cmd:
+            if len(cmd) > 300:
+                cmd = cmd[:300] + "…"
+            lines.append("  " * depth + f"   cmdline: {cmd}")
+        for c in n.get("children", []):
+            walk(c, depth + 1)
+
+    walk(node, 0)
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------------------
 # Conversational chat — re-sends the running transcript each turn (the CLIs are
 # one-shot/stateless), so the user can ask follow-ups about a process or the

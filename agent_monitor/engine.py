@@ -463,6 +463,15 @@ class Monitor:
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 return 0.0
 
+        def cmdline_of(pid):
+            st = self._static.get(pid)
+            if st:
+                return st["cmdline"]
+            try:                              # shells aren't in the static cache
+                return " ".join(psutil.Process(pid).cmdline())
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                return info.get(pid, {}).get("name", "")
+
         def build(pid, depth=0):
             st = self._static.get(pid)
             node = {
@@ -472,6 +481,7 @@ class Monitor:
                 "category": cat_of(pid),
                 "mem_mb": mem_of(pid),
                 "idle_min": round((now - self._last_active.get(pid, now)) / 60, 1),
+                "cmdline": cmdline_of(pid),
                 "children": [],
             }
             if depth < 30:

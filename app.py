@@ -113,10 +113,19 @@ class Api:
                 self._chats[scope] = c
             if c["state"] == "running":
                 return {"state": "running"}
-            # capture the process context once, on the first message of a pid scope
+            # capture the context once, on the first message of the scope
             if scope.startswith("pid:") and c["proc"] is None:
                 try:
                     c["proc"] = self._find_proc(int(scope.split(":")[1]))
+                except (ValueError, IndexError):
+                    c["proc"] = None
+                if c.get("proc"):
+                    c["label"] = c["proc"].get("label", scope)
+            elif scope.startswith("tree:") and c["proc"] is None:
+                try:
+                    root_pid = int(scope.split(":")[1])
+                    c["proc"] = next((t for t in self.monitor.agent_trees()
+                                      if t["pid"] == root_pid), None)
                 except (ValueError, IndexError):
                     c["proc"] = None
                 if c.get("proc"):
@@ -130,6 +139,8 @@ class Api:
         def worker():
             if scope.startswith("pid:"):
                 ctx = ai.build_process_context(proc) if proc else "(此程序的資訊已不可用,可能已關閉)"
+            elif scope.startswith("tree:"):
+                ctx = ai.build_tree_context(proc) if proc else "(此程序樹已不可用,可能已關閉)"
             else:
                 ctx = ai.build_system_context(self.monitor.snapshot())
             res = ai.chat(ctx, messages, which=engine_name)

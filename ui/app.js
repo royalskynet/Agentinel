@@ -256,7 +256,9 @@ function treeRow(n, depth) {
     <div class="${memClass(n.mem_mb)} tcol">${fmtMem(n.mem_mb)}</div>
     <div class="num tcol${n.idle_min >= 120 ? " hot" : ""}" title="閒置">閒 ${fmtIdle(n.idle_min)}</div>
     <div class="row-actions">
-      <button class="btn mini ai-mini" data-aiask="${n.pid}" data-ailabel="${esc(n.label)}" title="問 AI">🔍</button>
+      ${depth === 0
+        ? `<button class="btn mini ai-mini" data-treeask="${n.pid}" data-treelabel="${esc(n.label)}" title="AI 解讀整棵樹">🔍 解讀</button>`
+        : `<button class="btn mini ai-mini" data-aiask="${n.pid}" data-ailabel="${esc(n.label)}" title="問 AI 這個程序">🔍</button>`}
       <button class="btn danger mini" data-kill="${n.pid}" data-tree="true" title="關閉含子程序">關閉樹</button>
     </div>`;
   return row;
@@ -348,7 +350,12 @@ document.addEventListener("click", async (e) => {
   const killPid = e.target.getAttribute?.("data-kill");
   const suspPid = e.target.getAttribute?.("data-suspend");
   const askPid = e.target.getAttribute?.("data-aiask");
+  const treeAsk = e.target.getAttribute?.("data-treeask");
 
+  if (treeAsk) {
+    openAI(`tree:${treeAsk}`, "🌲 " + (e.target.getAttribute("data-treelabel") || ("PID " + treeAsk)));
+    return;
+  }
   if (askPid) {
     openAI(`pid:${askPid}`, "🔍 " + (e.target.getAttribute("data-ailabel") || ("PID " + askPid)));
     return;
@@ -377,6 +384,7 @@ let currentScope = null;
 const INITIAL_Q = {
   process: "這是什麼程序?在做什麼?佔用正常嗎?可以安全關閉嗎?",
   system: "目前系統資源有什麼該注意的?給我重點建議。",
+  tree: "這棵 agent 程序樹在做什麼?請用清楚的條列,逐一解讀每個子程序(node/bun/cmd 等)各自的用途,並標出哪些正常、哪些可能是殭屍或可安全關閉。",
 };
 
 $("aiBtn").addEventListener("click", () => openAI("system", "⚡ 系統助手"));
@@ -406,7 +414,8 @@ async function openAI(scope, title) {
   if (h.state === "running") { renderChat(h.messages, true); pollChat(); }
   else if (h.messages && h.messages.length) { renderChat(h.messages, false); }
   else {                       // fresh chat → kick off with the default question
-    const q = scope.startsWith("pid:") ? INITIAL_Q.process : INITIAL_Q.system;
+    const q = scope.startsWith("pid:") ? INITIAL_Q.process
+      : scope.startsWith("tree:") ? INITIAL_Q.tree : INITIAL_Q.system;
     doSend(q);
   }
   setTimeout(() => $("chatBox").focus(), 150);
