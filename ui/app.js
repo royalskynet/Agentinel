@@ -270,7 +270,8 @@ function renderChat(messages, thinking) {
   for (const m of messages || []) {
     const div = document.createElement("div");
     div.className = "chat-msg " + (m.role === "user" ? "user" : "ai");
-    div.textContent = m.content;
+    if (m.role === "user") div.textContent = m.content;     // user stays plain
+    else div.innerHTML = mdToHtml(m.content);               // AI rendered as markdown
     box.appendChild(div);
   }
   if (thinking) {
@@ -281,6 +282,47 @@ function renderChat(messages, thinking) {
   }
   box.scrollTop = box.scrollHeight;
   $("chatSend").disabled = !!thinking;
+}
+
+// Minimal, dependency-free markdown → HTML (handles the subset CLIs emit:
+// headings, bold/italic, inline + fenced code, bullet/numbered lists). Escapes
+// HTML first so model output can't inject markup.
+function mdToHtml(src) {
+  const inline = (t) => esc(t)
+    .replace(/`([^`]+)`/g, (_, c) => `<code>${c}</code>`)
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>")
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1");   // drop link target, keep text
+  const lines = (src || "").replace(/\r\n/g, "\n").split("\n");
+  let html = "", i = 0, inUL = false, inOL = false;
+  const closeLists = () => {
+    if (inUL) { html += "</ul>"; inUL = false; }
+    if (inOL) { html += "</ol>"; inOL = false; }
+  };
+  while (i < lines.length) {
+    const line = lines[i];
+    const fence = line.match(/^```/);
+    if (fence) {
+      closeLists(); i++;
+      let code = "";
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) { code += lines[i] + "\n"; i++; }
+      i++;
+      html += `<pre><code>${esc(code)}</code></pre>`;
+      continue;
+    }
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    if (h) { closeLists(); html += `<div class="md-h md-h${h[1].length}">${inline(h[2])}</div>`; i++; continue; }
+    const ul = line.match(/^\s*[-*+]\s+(.*)$/);
+    if (ul) { if (inOL) { html += "</ol>"; inOL = false; } if (!inUL) { html += "<ul>"; inUL = true; } html += `<li>${inline(ul[1])}</li>`; i++; continue; }
+    const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (ol) { if (inUL) { html += "</ul>"; inUL = false; } if (!inOL) { html += "<ol>"; inOL = true; } html += `<li>${inline(ol[1])}</li>`; i++; continue; }
+    if (line.trim() === "") { closeLists(); i++; continue; }
+    closeLists();
+    html += `<div class="md-p">${inline(line)}</div>`;
+    i++;
+  }
+  closeLists();
+  return html;
 }
 
 // ---- toggles ----
