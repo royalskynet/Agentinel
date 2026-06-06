@@ -27,6 +27,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MINI_UI = os.path.join(HERE, "ui", "mini.html")
 APP_PY = os.path.join(HERE, "app.py")
 
+# The pywebview Window must NOT live on the js_api object: pywebview serializes
+# the api object's attributes for JS, and walking window.native (a WinForms/COM
+# object) recurses infinitely → the JS bridge fails to init. Keep it module-level.
+_WIN = {"window": None, "visible": True}
+
 W, H = 372, 524
 IS_WIN = sys.platform.startswith("win")
 
@@ -52,13 +57,19 @@ def _anchor() -> tuple[int, int]:
 class MiniApi:
     def __init__(self):
         self.monitor = engine.Monitor()
-        self.monitor.scan()          # prime cpu counters
-        self.window = None           # set after window creation
-        self.visible = True          # window starts shown
+        # prime cpu counters in the BACKGROUND — the first scan can take many
+        # seconds on a busy machine and must NOT block window creation.
+        threading.Thread(target=self._safe_warm, daemon=True).start()
         self._lock = threading.Lock()
         self._verdicts: dict[int, dict] = {}   # pid -> {state, verdict, confidence}
         self._asks: dict[int, dict] = {}       # pid -> {state, thread:[{q,a}]}
         self._proccache: dict[int, dict] = {}  # pid -> full ProcInfo (for AI context)
+
+    def _safe_warm(self):
+        try:
+            self.monitor.scan()
+        except Exception:  # noqa: BLE001
+            pass
 
     def mini_snapshot(self) -> dict:
         snap = self.monitor.snapshot()
@@ -170,9 +181,9 @@ class MiniApi:
 
     def hide_panel(self):
         try:
-            if self.window:
-                self.window.hide()
-                self.visible = False
+            if _WIN["window"]:
+                _WIN["window"].hide()
+                _WIN["visible"] = False
         except Exception:  # noqa: BLE001
             pass
 
@@ -204,14 +215,14 @@ def main():
         frameless=True, easy_drag=True, resizable=False,
         on_top=True, hidden=False,        # show on launch so it's obviously running
     )
-    api.window = window
+    _WIN["window"] = window
 
     def toggle(icon=None, item=None):
         try:
-            if api.visible:
-                window.hide(); api.visible = False
+            if _WIN["visible"]:
+                window.hide(); _WIN["visible"] = False
             else:
-                window.show(); api.visible = True
+                window.show(); _WIN["visible"] = True
         except Exception as e:  # noqa: BLE001
             print(f"[tray] toggle error: {e!r}", flush=True)
 
