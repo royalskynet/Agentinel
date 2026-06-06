@@ -106,19 +106,32 @@ class MiniApi:
         self._maybe_assess()
         with self._lock:
             ai_findings = list(self._assess["findings"])
-            assessing = self._assess["state"] == "running"
+            astate = self._assess["state"]
+        rule_findings = snap.get("findings", [])
+
+        def most_severe(fs):
+            for f in sorted(fs, key=lambda x: self._SEV_RANK.get(x.get("severity"), 3)):
+                return {"title": f.get("title", ""), "detail": f.get("detail", ""),
+                        "pid": (f["pids"][0] if f.get("pids") else None)}
+            return None
+
+        # alert: AI's most-severe when ready; rule fallback if AI failed (so we
+        # never falsely say "all clear" just because the AI call timed out);
+        # "analyzing" while the first AI pass is still running.
+        assessing = False
+        if astate == "done" and ai_findings:
+            alert, active = most_severe(ai_findings), ai_findings
+        elif astate == "error":
+            alert, active = most_severe(rule_findings), rule_findings
+        elif astate in ("running", "none"):
+            alert, active, assessing = None, [], True
+        else:                                   # AI done, genuinely nothing
+            alert, active = None, []
 
         sev_by_pid = {}
-        for f in ai_findings:
+        for f in active:
             for pid in f.get("pids", []):
                 sev_by_pid.setdefault(pid, f.get("severity", "info"))
-
-        # alert = the AI's most-severe finding (NOT the rule engine)
-        alert = None
-        for f in sorted(ai_findings, key=lambda x: self._SEV_RANK.get(x.get("severity"), 3)):
-            alert = {"title": f.get("title", ""), "detail": f.get("detail", ""),
-                     "pid": (f["pids"][0] if f.get("pids") else None)}
-            break
 
         # only AGENT processes (claude/codex/termhive/node/mcp/ollama…), NOT
         # browsers/docker/system — this is an agent sentinel, Chrome is noise here.
@@ -128,7 +141,7 @@ class MiniApi:
                   "mem_mb": p["mem_mb"], "flag": sev_by_pid.get(p["pid"])} for p in top]
         return {"system": {"ram_used_gb": s["ram_used_gb"], "ram_total_gb": s["ram_total_gb"],
                            "ram_pct": s["ram_pct"], "cpu_pct": s["cpu_pct"]},
-                "issues": len(ai_findings), "alert": alert, "procs": procs,
+                "issues": len(active), "alert": alert, "procs": procs,
                 "assessing": assessing}
 
     def _proc(self, pid: int) -> dict | None:
@@ -218,13 +231,30 @@ class MiniApi:
             pass
 
     def open_dashboard(self):
-        try:
-            flags = 0x00000008 if IS_WIN else 0  # DETACHED_PROCESS
-            subprocess.Popen([sys.executable, APP_PY], creationflags=flags) if IS_WIN \
-                else subprocess.Popen([sys.executable, APP_PY])
-        except Exception:  # noqa: BLE001
-            pass
+        # Don't stack duplicate dashboards — each is ~250-540MB and reruns AI on
+        # launch. If one is already running, just don't spawn another.
+        if not _dashboard_running():
+            try:
+                flags = 0x00000008 if IS_WIN else 0  # DETACHED_PROCESS
+                subprocess.Popen([sys.executable, APP_PY], creationflags=flags) if IS_WIN \
+                    else subprocess.Popen([sys.executable, APP_PY])
+            except Exception:  # noqa: BLE001
+                pass
         self.hide_panel()
+        return {"already_open": _dashboard_running()}
+
+
+def _dashboard_running() -> bool:
+    """True if a full dashboard (app.py) python process is already running."""
+    import psutil
+    for p in psutil.process_iter(["name", "cmdline"]):
+        try:
+            cl = p.info["cmdline"] or []
+            if p.info["name"] in ("python.exe", "pythonw.exe") and cl and cl[-1].endswith("app.py"):
+                return True
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    return False
 
 
 def _tray_image() -> Image.Image:
