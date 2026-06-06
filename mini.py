@@ -33,7 +33,7 @@ APP_PY = os.path.join(HERE, "app.py")
 # object) recurses infinitely → the JS bridge fails to init. Keep it module-level.
 _WIN = {"window": None, "visible": True}
 
-W, H = 372, 524
+W, H = 372, 600
 IS_WIN = sys.platform.startswith("win")
 
 
@@ -159,7 +159,7 @@ class MiniApi:
         # only AGENT processes (claude/codex/termhive/node/mcp/ollama…), NOT
         # browsers/docker/system — this is an agent sentinel, Chrome is noise here.
         agents = [p for p in snap["processes"] if p["category"] != "other"]
-        top = sorted(agents, key=lambda p: p["mem_mb"], reverse=True)[:5]
+        top = sorted(agents, key=lambda p: p["mem_mb"], reverse=True)[:4]
         procs = [{"pid": p["pid"], "label": p["label"], "category": p["category"],
                   "mem_mb": p["mem_mb"], "flag": sev_by_pid.get(p["pid"])} for p in top]
         return {"system": {"ram_used_gb": s["ram_used_gb"], "ram_total_gb": s["ram_total_gb"],

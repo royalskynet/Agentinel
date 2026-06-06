@@ -26,6 +26,10 @@
 html,body{margin:0;height:100%;overflow:hidden;font-family:var(--sans);}
 body{background:var(--surface);color:var(--text);padding:14px;border:1px solid var(--border);border-radius:10px;
   -webkit-user-select:none;user-select:none;overflow-y:auto;}
+::-webkit-scrollbar{width:7px;}
+::-webkit-scrollbar-track{background:transparent;}
+::-webkit-scrollbar-thumb{background:var(--border);border-radius:4px;}
+::-webkit-scrollbar-thumb:hover{background:var(--muted-solid);}
 
 .head{display:flex;align-items:center;gap:10px;margin-bottom:13px;}
 .brand{display:flex;align-items:center;gap:9px;flex:1;min-width:0;}
@@ -111,8 +115,13 @@ body{background:var(--surface);color:var(--text);padding:14px;border:1px solid v
 
 .ai-bar{display:flex;align-items:center;gap:10px;margin-bottom:9px;}
 .ai-bar-l{font-size:10px;text-transform:uppercase;letter-spacing:.07em;font-weight:700;color:var(--faint);flex:1;}
-.auto-tog{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--muted-solid);cursor:pointer;user-select:none;}
-.auto-tog input{width:13px;height:13px;accent-color:var(--accent);cursor:pointer;margin:0;}
+.auto-tog{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:var(--muted-solid);cursor:pointer;user-select:none;}
+.switch{position:relative;display:inline-block;width:30px;height:17px;flex:none;}
+.switch input{opacity:0;width:0;height:0;position:absolute;margin:0;}
+.sw-track{position:absolute;inset:0;background:var(--track);border-radius:20px;transition:background .18s;cursor:pointer;}
+.sw-track::before{content:"";position:absolute;width:13px;height:13px;left:2px;top:2px;background:#fff;border-radius:50%;transition:left .18s;box-shadow:0 1px 2px rgba(0,0,0,.35);}
+.switch input:checked + .sw-track{background:var(--accent);}
+.switch input:checked + .sw-track::before{left:15px;}
 .ai-refresh{width:24px;height:24px;border:1px solid var(--border);background:var(--surface-2);color:var(--muted-solid);border-radius:6px;cursor:pointer;display:grid;place-items:center;flex:none;}
 .ai-refresh:hover{color:var(--accent);border-color:var(--accent-ring);}
 .ai-refresh.spinning svg{animation:spin 1s linear infinite;}
@@ -161,7 +170,9 @@ body{background:var(--surface);color:var(--text);padding:14px;border:1px solid v
 
   <div class="ai-bar">
     <span class="ai-bar-l">AI findings</span>
-    <label class="auto-tog"><input type="checkbox" id="autoChk" /> auto</label>
+    <label class="auto-tog">auto
+      <span class="switch"><input type="checkbox" id="autoChk" /><span class="sw-track"></span></span>
+    </label>
     <button class="ai-refresh" id="reBtn" title="Re-analyze now"></button>
   </div>
   <div id="alertSlot"></div>
