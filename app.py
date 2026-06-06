@@ -43,7 +43,8 @@ class Api:
         # WITH a timestamp, so the UI can show the last analysis and let the user
         # decide whether to re-run — we don't re-analyze on every click.
         self._ai_lock = threading.Lock()
-        self._ai_jobs: dict[str, dict] = {}
+        # conversational AI per scope ("system" or "pid:N") — keeps a transcript
+        self._chats: dict[str, dict] = {}
         # which CLI to use for analysis; user can switch (e.g. claude <-> codex)
         self._engine = ai.preferred()
 
@@ -72,7 +73,7 @@ class Api:
         return {"available": ai.detect_cli(), "current": self._engine}
 
     def set_engine(self, name: str) -> dict:
-        if name in ("claude", "codex") and ai.detect_cli().get(name):
+        if name in ai.ENGINES and ai.detect_cli().get(name):
             self._engine = name
         return {"current": self._engine}
 
@@ -89,51 +90,63 @@ class Api:
     def resume(self, pid: int) -> dict:
         return actions.resume(int(pid))
 
-    # ---- AI advice (non-blocking, cached per scope with timestamp) ----
-    def _start_job(self, scope: str, title: str, runner) -> dict:
+    # ---- conversational AI (per scope: "system" or "pid:N") ----
+    def chat_history(self, scope: str) -> dict:
+        """Return the transcript + state for a scope WITHOUT sending anything."""
         with self._ai_lock:
-            existing = self._ai_jobs.get(scope)
-            if existing and existing["state"] == "running":
+            c = self._chats.get(scope)
+            if not c:
+                return {"messages": [], "state": "idle", "label": "", "engine": None}
+            return {"messages": list(c["messages"]), "state": c["state"],
+                    "label": c.get("label", ""), "engine": c.get("engine")}
+
+    def chat_send(self, scope: str, text: str) -> dict:
+        text = (text or "").strip()
+        if not text:
+            return {"state": "idle"}
+        with self._ai_lock:
+            c = self._chats.get(scope)
+            if c is None:
+                c = {"messages": [], "proc": None, "state": "idle", "label": scope}
+                self._chats[scope] = c
+            if c["state"] == "running":
                 return {"state": "running"}
-            self._ai_jobs[scope] = {
-                "state": "running", "engine": self._engine, "title": title,
-                "text": "", "error": "", "started": time.time(), "finished": None,
-            }
+            # capture the process context once, on the first message of a pid scope
+            if scope.startswith("pid:") and c["proc"] is None:
+                try:
+                    c["proc"] = self._find_proc(int(scope.split(":")[1]))
+                except (ValueError, IndexError):
+                    c["proc"] = None
+                if c.get("proc"):
+                    c["label"] = c["proc"].get("label", scope)
+            c["messages"].append({"role": "user", "content": text})
+            c["state"] = "running"
+            messages = list(c["messages"])
+            proc = c.get("proc")
         engine_name = self._engine
 
         def worker():
-            res = runner(engine_name)
+            if scope.startswith("pid:"):
+                ctx = ai.build_process_context(proc) if proc else "(此程序的資訊已不可用,可能已關閉)"
+            else:
+                ctx = ai.build_system_context(self.monitor.snapshot())
+            res = ai.chat(ctx, messages, which=engine_name)
+            reply = res.get("text", "") if res.get("ok") else ("✗ " + res.get("error", "分析失敗"))
             with self._ai_lock:
-                job = self._ai_jobs.get(scope, {})
-                job["finished"] = time.time()
-                job["engine"] = res.get("engine", engine_name)
-                if res.get("ok"):
-                    job.update(state="done", text=res.get("text", ""), error="")
-                else:
-                    job.update(state="error", error=res.get("error", "未知錯誤"))
-                self._ai_jobs[scope] = job
+                cc = self._chats.get(scope)
+                if cc is not None:
+                    cc["messages"].append({"role": "assistant", "content": reply})
+                    cc["state"] = "done"
+                    cc["engine"] = res.get("engine", engine_name)
+                    cc["finished"] = time.time()
 
         threading.Thread(target=worker, daemon=True).start()
         return {"state": "running"}
 
-    def ai_run_system(self) -> dict:
-        snap = self.monitor.snapshot()
-        return self._start_job("system", "系統整體分析",
-                               lambda eng: ai.analyze(snap, which=eng))
-
-    def ai_run_process(self, pid: int) -> dict:
-        pid = int(pid)
-        proc = self._find_proc(pid)
-        if not proc:
-            return {"state": "error", "error": "程序已不存在"}
-        return self._start_job(f"pid:{pid}", proc.get("label", f"PID {pid}"),
-                               lambda eng: ai.analyze_process(proc, which=eng))
-
-    def ai_job(self, scope: str) -> dict:
-        """Return the cached job for a scope WITHOUT starting a new one."""
+    def chat_reset(self, scope: str) -> dict:
         with self._ai_lock:
-            job = self._ai_jobs.get(scope)
-            return dict(job) if job else {"state": "none"}
+            self._chats.pop(scope, None)
+        return {"ok": True}
 
     # ---- disk / storage ----
     def disk_drives(self) -> dict:

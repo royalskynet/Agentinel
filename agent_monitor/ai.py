@@ -30,15 +30,16 @@ import sys
 # ---------------------------------------------------------------------------
 def _invoke_claude(path: str, prompt: str, on_win: bool):
     # Windows: claude is a .CMD shim, must go through cmd.exe; prompt via stdin
-    # to sidestep argv quoting hell. Unix: list form, stdin too.
+    # to sidestep argv quoting hell. Use the FULL resolved path (quoted) so it
+    # works even when %AppData%\npm isn't on the launching process's PATH.
     if on_win:
-        return "claude -p", prompt, True
+        return f'"{path}" -p', prompt, True
     return [path, "-p"], prompt, False
 
 
 def _invoke_codex(path: str, prompt: str, on_win: bool):
     if on_win:
-        return "codex exec -", prompt, True
+        return f'"{path}" exec -', prompt, True
     return [path, "exec", "-"], prompt, False
 
 
@@ -46,7 +47,7 @@ def _invoke_gemini(path: str, prompt: str, on_win: bool):
     # gemini in headless mode reads from stdin when invoked with no prompt arg
     # (verified at google-gemini.github.io/gemini-cli/docs/cli/headless.html)
     if on_win:
-        return "gemini", prompt, True
+        return f'"{path}"', prompt, True
     return [path], prompt, False
 
 
@@ -65,9 +66,34 @@ ENGINES: dict[str, dict] = {
 }
 
 
+def _resolve(bin_name: str) -> str | None:
+    """Find a CLI even when it isn't on the launching process's PATH.
+
+    A GUI launched from Explorer / a non-dev shell often has a narrower PATH than
+    a terminal, so shutil.which() alone can miss npm-global shims. Fall back to
+    the well-known install locations before giving up."""
+    p = shutil.which(bin_name)
+    if p:
+        return p
+    cands = []
+    if sys.platform.startswith("win"):
+        appdata = os.environ.get("APPDATA", "")
+        if appdata:
+            for ext in (".CMD", ".cmd", ".EXE", ".exe", ".BAT", ""):
+                cands.append(os.path.join(appdata, "npm", bin_name + ext))
+    else:
+        home = os.path.expanduser("~")
+        for d in ("/usr/local/bin", "/opt/homebrew/bin",
+                  os.path.join(home, ".local", "bin"),
+                  os.path.join(home, ".bun", "bin"),
+                  os.path.join(home, ".deno", "bin")):
+            cands.append(os.path.join(d, bin_name))
+    return next((c for c in cands if os.path.isfile(c)), None)
+
+
 def detect_cli() -> dict:
     """Return {engine_name: path_or_None} for every engine in the dispatch table."""
-    return {name: shutil.which(meta["bin"]) for name, meta in ENGINES.items()}
+    return {name: _resolve(meta["bin"]) for name, meta in ENGINES.items()}
 
 
 def preferred() -> str | None:
@@ -106,12 +132,13 @@ _PROCESS_PRIMER = (
 )
 
 
-def build_system_prompt(snapshot: dict) -> str:
+def build_system_context(snapshot: dict) -> str:
+    """The system info block (no primer) — shared by one-shot analyze and chat."""
     sysinfo = snapshot.get("system", {})
     findings = snapshot.get("findings", [])
     procs = snapshot.get("processes", [])[:20]  # cap to keep the prompt small
 
-    lines = [_SYSTEM_PRIMER, "", "=== 系統 ==="]
+    lines = ["=== 系統 ==="]
     lines.append(
         f"RAM 使用 {sysinfo.get('ram_used_gb')}/{sysinfo.get('ram_total_gb')} GB "
         f"({sysinfo.get('ram_pct')}%) | swap {sysinfo.get('swap_used_gb')}/"
@@ -146,8 +173,13 @@ def build_system_prompt(snapshot: dict) -> str:
     return "\n".join(lines)
 
 
-def build_process_prompt(p: dict) -> str:
-    lines = [_PROCESS_PRIMER, "", "=== 程序資訊 ==="]
+def build_system_prompt(snapshot: dict) -> str:
+    return _SYSTEM_PRIMER + "\n\n" + build_system_context(snapshot)
+
+
+def build_process_context(p: dict) -> str:
+    """The process info block (no primer) — shared by one-shot analyze and chat."""
+    lines = ["=== 程序資訊 ==="]
     lines.append(f"PID: {p.get('pid')}  (父程序 PID {p.get('ppid')} = "
                  f"{p.get('parent_name')}, {'存活' if p.get('parent_alive') else '已消失'})")
     lines.append(f"名稱/分類: {p.get('name')} / {p.get('category')}")
@@ -161,6 +193,39 @@ def build_process_prompt(p: dict) -> str:
     return "\n".join(lines)
 
 
+def build_process_prompt(p: dict) -> str:
+    return _PROCESS_PRIMER + "\n\n" + build_process_context(p)
+
+
+# ---------------------------------------------------------------------------
+# Conversational chat — re-sends the running transcript each turn (the CLIs are
+# one-shot/stateless), so the user can ask follow-ups about a process or the
+# whole system. Engine-agnostic; works with claude/codex/gemini/opencode.
+# ---------------------------------------------------------------------------
+_CHAT_PRIMER = (
+    "你是本機資源與程序顧問,正在跟使用者對話。根據下方提供的「情境資訊」回答他的問題,"
+    "繁體中文、精簡、實用。可以推斷與給建議(保留 / 關閉 / 觀察等),但只做判斷與建議,"
+    "不要假裝已經執行任何動作。若資訊不足,直接說明還需要看什麼。\n"
+)
+
+
+def build_chat_prompt(context_text: str, messages: list[dict]) -> str:
+    lines = [_CHAT_PRIMER, "", context_text, "", "=== 對話紀錄 ==="]
+    for m in messages:
+        who = "使用者" if m.get("role") == "user" else "助手"
+        lines.append(f"{who}:{m.get('content', '')}")
+    lines.append("助手:")
+    return "\n".join(lines)
+
+
+def chat(context_text: str, messages: list[dict],
+         which: str | None = None, timeout: float = 150.0) -> dict:
+    which = which or preferred()
+    if not which:
+        return {"ok": False, "error": "找不到可用的 AI CLI(請確認在 PATH 上)。"}
+    return _run_cli(which, build_chat_prompt(context_text, messages), timeout)
+
+
 # ---------------------------------------------------------------------------
 # CLI runner
 # ---------------------------------------------------------------------------
@@ -168,9 +233,9 @@ def _run_cli(which: str, prompt: str, timeout: float) -> dict:
     meta = ENGINES.get(which)
     if not meta:
         return {"ok": False, "error": f"未知引擎:{which}"}
-    path = shutil.which(meta["bin"])
+    path = _resolve(meta["bin"])
     if not path:
-        return {"ok": False, "error": f"{which} 不在 PATH 上。"}
+        return {"ok": False, "error": f"找不到 {which} CLI(PATH 與 npm 全域目錄都沒有)。"}
 
     on_win = sys.platform.startswith("win")
     cmd, stdin_input, shell = meta["invoke"](path, prompt, on_win)

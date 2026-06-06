@@ -112,17 +112,20 @@
     </div>
   </main>
 
-  <!-- AI result drawer -->
+  <!-- AI chat drawer -->
   <div class="drawer" id="aiDrawer">
     <div class="drawer-head">
-      <span id="aiDrawerTitle">AI 分析</span>
-      <button class="btn ghost" id="aiClose">關閉</button>
+      <span id="aiDrawerTitle">AI</span>
+      <span class="drawer-head-actions">
+        <button class="btn mini" id="aiReset" title="清除這個對話">🗑 清除</button>
+        <button class="btn ghost" id="aiClose">關閉</button>
+      </span>
     </div>
-    <div class="drawer-meta">
-      <span id="aiTime" class="ai-time"></span>
-      <button class="btn mini" id="aiRerun" style="display:none">↻ 重新分析</button>
+    <div class="chat-msgs" id="chatMsgs"></div>
+    <div class="chat-input">
+      <textarea id="chatBox" rows="2" placeholder="針對這個程序追問任何問題…(Enter 送出 · Shift+Enter 換行)"></textarea>
+      <button class="btn ai" id="chatSend">送出</button>
     </div>
-    <div class="drawer-body" id="aiResult"></div>
   </div>
 
   <div class="toast" id="toast"></div>

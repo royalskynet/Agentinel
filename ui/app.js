@@ -194,75 +194,93 @@ document.addEventListener("click", async (e) => {
   }
 });
 
-// ---- AI analyze (scoped + cached with timestamp; never auto-reruns) ----
-// scope is "system" or "pid:<n>". Results live on the Python side keyed by scope,
-// so re-opening shows the last analysis + when it ran, with a 重新分析 button.
-let aiPoll = null;
+// ---- conversational AI (chat per scope: "system" or "pid:<n>") ----
+let chatPoll = null;
 let currentScope = null;
+const INITIAL_Q = {
+  process: "這是什麼程序?在做什麼?佔用正常嗎?可以安全關閉嗎?",
+  system: "目前系統資源有什麼該注意的?給我重點建議。",
+};
 
-$("aiBtn").addEventListener("click", () => openAI("system", "⚡ 系統整體分析"));
-$("aiClose").addEventListener("click", () => { stopAiPoll(); $("aiDrawer").classList.remove("open"); });
-$("aiRerun").addEventListener("click", () => startAI());
+$("aiBtn").addEventListener("click", () => openAI("system", "⚡ 系統助手"));
+$("aiClose").addEventListener("click", () => { stopChatPoll(); $("aiDrawer").classList.remove("open"); });
+$("aiReset").addEventListener("click", async () => {
+  if (!currentScope) return;
+  const a = await api();
+  await a.chat_reset(currentScope);
+  renderChat([], false);
+});
+$("chatSend").addEventListener("click", sendChat);
+$("chatBox").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); }
+});
 
 function openDrawer() { $("aiDrawer").classList.add("open"); }
-function stopAiPoll() { if (aiPoll) { clearInterval(aiPoll); aiPoll = null; } }
+function stopChatPoll() { if (chatPoll) { clearInterval(chatPoll); chatPoll = null; } }
 
 async function openAI(scope, title) {
   currentScope = scope;
   openDrawer();
   $("aiDrawerTitle").textContent = title;
-  stopAiPoll();
+  $("chatBox").value = "";
+  stopChatPoll();
   const a = await api();
-  const job = await a.ai_job(scope);
-  if (job.state === "running") { renderAiRunning(); pollAi(); }
-  else if (job.state === "done" || job.state === "error") { renderAiJob(job); }
-  else { startAI(); }   // never analyzed before -> run once automatically
+  const h = await a.chat_history(scope);
+  if (h.state === "running") { renderChat(h.messages, true); pollChat(); }
+  else if (h.messages && h.messages.length) { renderChat(h.messages, false); }
+  else {                       // fresh chat → kick off with the default question
+    const q = scope.startsWith("pid:") ? INITIAL_Q.process : INITIAL_Q.system;
+    doSend(q);
+  }
+  setTimeout(() => $("chatBox").focus(), 150);
 }
 
-async function startAI() {
+function sendChat() {
+  const box = $("chatBox");
+  const text = box.value.trim();
+  if (!text) return;
+  box.value = "";
+  doSend(text);
+}
+
+async function doSend(text) {
   const a = await api();
-  renderAiRunning();
-  if (currentScope === "system") await a.ai_run_system();
-  else await a.ai_run_process(Number(currentScope.split(":")[1]));
-  pollAi();
+  // optimistic: show the user's message + a thinking bubble immediately
+  const h = await a.chat_history(currentScope);
+  const msgs = (h.messages || []).concat([{ role: "user", content: text }]);
+  renderChat(msgs, true);
+  await a.chat_send(currentScope, text);
+  pollChat();
 }
 
-function renderAiRunning() {
-  $("aiTime").textContent = `使用 ${currentEngine || "?"} 分析中…`;
-  $("aiRerun").style.display = "none";
-  $("aiResult").innerHTML = `<span class="spin"></span> 正在分析,請稍候(可能需數十秒)…`;
-}
-
-function pollAi() {
-  stopAiPoll();
-  aiPoll = setInterval(async () => {
+function pollChat() {
+  stopChatPoll();
+  chatPoll = setInterval(async () => {
     const a = await api();
-    const job = await a.ai_job(currentScope);
-    if (job.state === "running") return;
-    stopAiPoll();
-    renderAiJob(job);
-  }, 1500);
+    const h = await a.chat_history(currentScope);
+    if (h.state === "running") { renderChat(h.messages, true); return; }
+    stopChatPoll();
+    renderChat(h.messages, false);
+  }, 1200);
 }
 
-function renderAiJob(job) {
-  if (job.state === "done") $("aiResult").textContent = job.text || "(無輸出)";
-  else if (job.state === "error") $("aiResult").textContent = "✗ " + (job.error || "分析失敗");
-  const t = job.finished
-    ? `分析於 ${fmtClock(job.finished)} · ${relTime(job.finished)} · 引擎 ${job.engine || "?"}`
-    : "";
-  $("aiTime").textContent = t;
-  $("aiRerun").style.display = "inline-block";
-}
-
-function relTime(epochSec) {
-  const s = Date.now() / 1000 - epochSec;
-  if (s < 60) return Math.round(s) + " 秒前";
-  if (s < 3600) return Math.round(s / 60) + " 分鐘前";
-  if (s < 86400) return Math.round(s / 3600) + " 小時前";
-  return Math.round(s / 86400) + " 天前";
-}
-function fmtClock(epochSec) {
-  return new Date(epochSec * 1000).toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit" });
+function renderChat(messages, thinking) {
+  const box = $("chatMsgs");
+  box.innerHTML = "";
+  for (const m of messages || []) {
+    const div = document.createElement("div");
+    div.className = "chat-msg " + (m.role === "user" ? "user" : "ai");
+    div.textContent = m.content;
+    box.appendChild(div);
+  }
+  if (thinking) {
+    const t = document.createElement("div");
+    t.className = "chat-msg ai thinking";
+    t.innerHTML = `<span class="spin"></span> 思考中…`;
+    box.appendChild(t);
+  }
+  box.scrollTop = box.scrollHeight;
+  $("chatSend").disabled = !!thinking;
 }
 
 // ---- toggles ----
@@ -286,7 +304,7 @@ async function initEngine() {
   sel.innerHTML = "";
   const avail = st.available || {};
   let any = false;
-  for (const name of ["claude", "codex"]) {
+  for (const name of Object.keys(avail)) {
     if (avail[name]) {
       const o = document.createElement("option");
       o.value = name; o.textContent = name;
