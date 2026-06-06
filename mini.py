@@ -73,7 +73,7 @@ class MiniApi:
             pass
 
     _SEV_RANK = {"critical": 0, "warn": 1, "info": 2}
-    _ASSESS_TTL = 180.0   # re-assess at most every 3 min
+    _ASSESS_TTL = 900.0   # re-assess at most every 15 min (shared cache throttles token spend)
 
     def _maybe_assess(self):
         """Kick off an AI assessment in the background if none/stale."""

@@ -440,7 +440,7 @@ _DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 _ASSESS_CACHE = os.path.join(_DATA_DIR, "assess_cache.json")
 
 
-def assess_cached(snapshot: dict, which: str | None = None, ttl: float = 180.0) -> dict:
+def assess_cached(snapshot: dict, which: str | None = None, ttl: float = 900.0) -> dict:
     """Shared on-disk assessment cache so the mini panel and the full dashboard
     (separate processes) reuse one AI assessment instead of each running its own.
     Returns the cached findings if fresh (< ttl), else runs assess() and stores it."""
