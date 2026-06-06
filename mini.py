@@ -62,7 +62,6 @@ class MiniApi:
         # seconds on a busy machine and must NOT block window creation.
         threading.Thread(target=self._safe_warm, daemon=True).start()
         self._lock = threading.Lock()
-        self._verdicts: dict[int, dict] = {}   # pid -> {state, verdict, confidence}
         self._asks: dict[int, dict] = {}       # pid -> {state, thread:[{q,a}]}
         self._proccache: dict[int, dict] = {}  # pid -> full ProcInfo (for AI context)
         self._assess = {"state": "none", "findings": [], "ts": 0.0}
@@ -109,24 +108,25 @@ class MiniApi:
             astate = self._assess["state"]
         rule_findings = snap.get("findings", [])
 
-        def most_severe(fs):
-            for f in sorted(fs, key=lambda x: self._SEV_RANK.get(x.get("severity"), 3)):
-                return {"title": f.get("title", ""), "detail": f.get("detail", ""),
-                        "pid": (f["pids"][0] if f.get("pids") else None)}
-            return None
+        def to_alert(f):
+            return {"title": f.get("title", ""), "detail": f.get("detail", ""),
+                    "pid": (f["pids"][0] if f.get("pids") else None),
+                    "severity": f.get("severity", "info"),
+                    "verdict": f.get("verdict"), "confidence": f.get("confidence")}
 
-        # alert: AI's most-severe when ready; rule fallback if AI failed (so we
-        # never falsely say "all clear" just because the AI call timed out);
-        # "analyzing" while the first AI pass is still running.
+        # alerts: ALL AI findings (severity-sorted) so the panel can page through
+        # them; rule fallback if AI failed (never a false "all clear"); empty +
+        # assessing while the first AI pass runs.
         assessing = False
         if astate == "done" and ai_findings:
-            alert, active = most_severe(ai_findings), ai_findings
+            active = ai_findings
         elif astate == "error":
-            alert, active = most_severe(rule_findings), rule_findings
+            active = rule_findings
         elif astate in ("running", "none"):
-            alert, active, assessing = None, [], True
+            active, assessing = [], True
         else:                                   # AI done, genuinely nothing
-            alert, active = None, []
+            active = []
+        alerts = [to_alert(f) for f in sorted(active, key=lambda x: self._SEV_RANK.get(x.get("severity"), 3))]
 
         sev_by_pid = {}
         for f in active:
@@ -141,7 +141,7 @@ class MiniApi:
                   "mem_mb": p["mem_mb"], "flag": sev_by_pid.get(p["pid"])} for p in top]
         return {"system": {"ram_used_gb": s["ram_used_gb"], "ram_total_gb": s["ram_total_gb"],
                            "ram_pct": s["ram_pct"], "cpu_pct": s["cpu_pct"]},
-                "issues": len(active), "alert": alert, "procs": procs,
+                "issues": len(active), "alerts": alerts, "procs": procs,
                 "assessing": assessing}
 
     def _proc(self, pid: int) -> dict | None:
@@ -152,30 +152,6 @@ class MiniApi:
             if x["pid"] == pid:
                 return x
         return None
-
-    # ---- AI verdict (one-line "safe to end?"), async + cached per pid ----
-    def verdict_get(self, pid: int) -> dict:
-        pid = int(pid)
-        with self._lock:
-            v = self._verdicts.get(pid)
-            if v and v["state"] in ("done", "error"):
-                return dict(v)
-            if v and v["state"] == "running":
-                return {"state": "running"}
-            self._verdicts[pid] = {"state": "running"}
-        proc = self._proc(pid)
-
-        def worker():
-            res = ai.verdict(proc) if proc else {"ok": False, "error": "gone"}
-            with self._lock:
-                if res.get("ok"):
-                    self._verdicts[pid] = {"state": "done", "verdict": res["verdict"],
-                                           "confidence": res.get("confidence", "medium")}
-                else:
-                    self._verdicts[pid] = {"state": "error", "error": res.get("error", "")}
-
-        threading.Thread(target=worker, daemon=True).start()
-        return {"state": "running"}
 
     # ---- inline Q&A, async + per-pid thread ----
     def ask_send(self, pid: int, question: str) -> dict:

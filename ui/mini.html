@@ -59,7 +59,10 @@ body{background:var(--surface);color:var(--text);padding:14px;border:1px solid v
 .mini-conf.high{background:var(--ok-bg);color:var(--ok-tx);}
 .mini-conf.medium{background:var(--warn-bg);color:var(--warn-tx);}
 .mini-conf.low{background:var(--crit-bg);color:var(--crit-tx);}
-.mini-alert-actions{display:flex;flex-direction:column;gap:5px;flex:none;}
+.mini-alert-actions{display:flex;flex-direction:column;gap:5px;flex:none;align-items:stretch;}
+.alert-nav{display:flex;align-items:center;justify-content:center;gap:4px;font-size:10px;font-weight:700;color:var(--muted-solid);font-family:var(--mono);margin-bottom:1px;}
+.anav{width:20px;height:20px;border:1px solid var(--border);background:var(--surface);color:var(--text-mid);border-radius:5px;cursor:pointer;font-size:13px;line-height:1;display:grid;place-items:center;padding:0;}
+.anav:hover{color:var(--accent);border-color:var(--accent-ring);}
 .mini-ask{display:inline-flex;align-items:center;justify-content:center;gap:5px;background:var(--surface);border:1px solid var(--border);color:var(--text-mid);border-radius:6px;padding:5px 10px;font:inherit;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;}
 .mini-ask:hover{color:var(--accent);border-color:var(--accent-ring);}
 .kill{background:var(--crit);color:#fff;border:none;border-radius:6px;padding:6px 12px;font:inherit;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap;}
@@ -153,8 +156,7 @@ const CAT_COLOR={"claude-code":"#d98a3a","termhive":"#3f7bf6","codex":"#1fb877",
  "opencode":"#e0962f","mcp-server":"#3f7bf6","dev-server":"#ef4d63","node-other":"#6b7488",
  "python-agent":"#1fb877","ollama":"#a06bf0","claude-desktop":"#d98a3a","other":"#6b7488"};
 const memHist=[],cpuHist=[];
-let lastData=null, qaPid=null, confirmData=null;
-const verdictCache={};   // pid -> {state, verdict, confidence}
+let lastData=null, qaPid=null, confirmData=null, alertIdx=0;
 const procName={};       // pid -> short name for confirm/qa
 
 async function api(){
@@ -217,39 +219,42 @@ function renderAlert(){
     $("cfEnd").onclick=async()=>{const a=await api();await a.kill(confirmData.pid);confirmData=null;tick();};
     return;
   }
-  const al=lastData&&lastData.alert;
-  if(!al){
+  const alerts=(lastData&&lastData.alerts)||[];
+  if(!alerts.length){
     if(lastData&&lastData.assessing) slot.innerHTML=`<div class="clear" style="color:var(--muted-solid);background:var(--surface-2)">${ic('sparkles',14)} AI is analyzing your agents…</div>`;
     else slot.innerHTML=`<div class="clear">✓ No anomalies — all sessions healthy</div>`;
     return;
   }
-  const v=al.pid?verdictLine(al.pid):"";
+  if(alertIdx>=alerts.length) alertIdx=0;
+  const al=alerts[alertIdx];
+  const verdict = al.verdict
+    ? `<div class="mini-verdict"><span class="vi">${ic('sparkles',13)}</span><span class="mv-txt"><b>AI:</b> ${esc(al.verdict)}${al.confidence?`<span class="mini-conf ${al.confidence}">${al.confidence} confidence</span>`:""}</span></div>`
+    : "";
+  const nav = alerts.length>1
+    ? `<div class="alert-nav"><button class="anav" data-nav="-1">‹</button><span>${alertIdx+1} / ${alerts.length}</span><button class="anav" data-nav="1">›</button></div>`
+    : "";
   slot.innerHTML=`<div class="alert"><div class="alert-main">
       <div class="alert-t">${esc(al.title)}</div>
       <div class="alert-d">${esc(al.detail)}</div>
-      ${v}
+      ${verdict}
     </div>
     <div class="mini-alert-actions">
+      ${nav}
       ${al.pid?`<button class="mini-ask" data-ask="${al.pid}">${ic('sparkles',12)} Ask</button>`:""}
       ${al.pid?`<button class="kill" data-end="${al.pid}">End task</button>`:""}
     </div></div>`;
-  if(al.pid) loadVerdict(al.pid);
+  slot.querySelectorAll("[data-nav]").forEach(b=>b.onclick=()=>{
+    const n=alerts.length; alertIdx=((alertIdx+Number(b.dataset.nav))%n+n)%n; renderAlert(); startAutoRotate();
+  });
 }
 
-function verdictLine(pid){
-  const v=verdictCache[pid];
-  if(!v||v.state==="running") return `<div class="mini-verdict"><span class="vi">${ic('sparkles',13)}</span><span class="mv-txt"><b>AI:</b> analyzing…</span></div>`;
-  if(v.state==="error") return "";
-  return `<div class="mini-verdict"><span class="vi">${ic('sparkles',13)}</span><span class="mv-txt"><b>AI:</b> ${esc(v.verdict)}<span class="mini-conf ${v.confidence}">${v.confidence} confidence</span></span></div>`;
-}
-async function loadVerdict(pid){
-  const c=verdictCache[pid];
-  if(c&&(c.state==="done"||c.state==="error")) return;
-  const a=await api(); const r=await a.verdict_get(pid);
-  verdictCache[pid]=r.state==="done"?{state:"done",verdict:r.verdict,confidence:r.confidence}
-    :r.state==="error"?{state:"error"}:{state:"running"};
-  if(r.state==="running"){ setTimeout(()=>{loadVerdict(pid);}, 1500); }
-  renderAlert();
+let autoRotate=null;
+function startAutoRotate(){
+  if(autoRotate) clearInterval(autoRotate);
+  autoRotate=setInterval(()=>{
+    const alerts=(lastData&&lastData.alerts)||[];
+    if(alerts.length>1 && qaPid==null && !confirmData){ alertIdx=(alertIdx+1)%alerts.length; renderAlert(); }
+  }, 7000);
 }
 
 function renderProcs(){
@@ -337,6 +342,7 @@ $("closeBtn").onclick=async()=>{const a=await api();if(a.hide_panel)a.hide_panel
 $("themeBtn").onclick=()=>{const c=document.documentElement.getAttribute("data-theme");document.documentElement.setAttribute("data-theme",c==="dark"?"light":"dark");setThemeIcon();};
 
 setChrome();
+startAutoRotate();
 (async()=>{ await tick(); setInterval(tick,2500); })();
 </script>
 </body>

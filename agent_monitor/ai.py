@@ -375,9 +375,11 @@ _ASSESS_PRIMER = (
     "—— 這些通常是正常的,不要誤判成『忘了關的 session』或洩漏。寧可少報也不要亂報。\n"
     "只輸出 JSON,不要任何其他文字,格式如下:\n"
     '{"findings":[{"severity":"critical|warn|info","title":"短標題",'
-    '"detail":"一兩句:為什麼值得注意 + 建議怎麼做","pids":[相關PID數字],'
-    '"action":"kill|kill-tree|review|none"}]}\n'
-    "沒有值得注意的問題時,findings 給空陣列 []。"
+    '"detail":"一兩句:為什麼值得注意","pids":[相關PID數字],'
+    '"action":"kill|kill-tree|review|none",'
+    '"verdict":"一句話結論:敢不敢結束(英文),如 \'Safe to end — grew while idle.\' 或 \'Keep — active session.\'",'
+    '"confidence":"high|medium|low"}]}\n'
+    "verdict 用英文、~18 字內。沒有值得注意的問題時,findings 給空陣列 []。"
 )
 
 
@@ -456,5 +458,7 @@ def assess(snapshot: dict, which: str | None = None, timeout: float = 150.0) -> 
             "detail": str(f.get("detail", ""))[:400],
             "pids": [int(p) for p in f.get("pids", []) if isinstance(p, (int, float, str)) and str(p).isdigit()],
             "action": f.get("action") if f.get("action") in ("kill", "kill-tree", "review", "none") else "review",
+            "verdict": str(f.get("verdict", ""))[:220],
+            "confidence": f.get("confidence") if f.get("confidence") in ("high", "medium", "low") else "medium",
         })
     return {"ok": True, "engine": res.get("engine"), "findings": clean}
