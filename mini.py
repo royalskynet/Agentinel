@@ -16,6 +16,7 @@ import os
 import sys
 import subprocess
 import threading
+import time
 
 import webview
 from PIL import Image, ImageDraw
@@ -64,6 +65,7 @@ class MiniApi:
         self._verdicts: dict[int, dict] = {}   # pid -> {state, verdict, confidence}
         self._asks: dict[int, dict] = {}       # pid -> {state, thread:[{q,a}]}
         self._proccache: dict[int, dict] = {}  # pid -> full ProcInfo (for AI context)
+        self._assess = {"state": "none", "findings": [], "ts": 0.0}
 
     def _safe_warm(self):
         try:
@@ -71,24 +73,53 @@ class MiniApi:
         except Exception:  # noqa: BLE001
             pass
 
+    _SEV_RANK = {"critical": 0, "warn": 1, "info": 2}
+    _ASSESS_TTL = 180.0   # re-assess at most every 3 min
+
+    def _maybe_assess(self):
+        """Kick off an AI assessment in the background if none/stale."""
+        with self._lock:
+            st, age = self._assess["state"], time.time() - self._assess["ts"]
+            if st == "running":
+                return
+            if st != "none" and age < self._ASSESS_TTL:
+                return
+            self._assess["state"] = "running"
+
+        def worker():
+            snap = self.monitor.snapshot()
+            res = ai.assess(snap)
+            with self._lock:
+                if res.get("ok"):
+                    self._assess = {"state": "done", "findings": res.get("findings", []), "ts": time.time()}
+                else:
+                    self._assess = {"state": "error", "findings": [], "ts": time.time()}
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def mini_snapshot(self) -> dict:
         snap = self.monitor.snapshot()
         s = snap["system"]
-        findings = snap.get("findings", [])
-        sev_by_pid = {}
-        for f in findings:
-            for pid in f.get("pids", []):
-                sev_by_pid.setdefault(pid, f["severity"])
         # cache full proc dicts (with cmdline) for AI context
         self._proccache = {p["pid"]: p for p in snap["processes"]}
-        # top actionable alert (critical first, then warn)
+
+        self._maybe_assess()
+        with self._lock:
+            ai_findings = list(self._assess["findings"])
+            assessing = self._assess["state"] == "running"
+
+        sev_by_pid = {}
+        for f in ai_findings:
+            for pid in f.get("pids", []):
+                sev_by_pid.setdefault(pid, f.get("severity", "info"))
+
+        # alert = the AI's most-severe finding (NOT the rule engine)
         alert = None
-        for sev in ("critical", "warn"):
-            f = next((x for x in findings if x["severity"] == sev), None)
-            if f:
-                alert = {"title": f["title"], "detail": f["detail"],
-                         "pid": (f["pids"][0] if f.get("pids") else None)}
-                break
+        for f in sorted(ai_findings, key=lambda x: self._SEV_RANK.get(x.get("severity"), 3)):
+            alert = {"title": f.get("title", ""), "detail": f.get("detail", ""),
+                     "pid": (f["pids"][0] if f.get("pids") else None)}
+            break
+
         # only AGENT processes (claude/codex/termhive/node/mcp/ollama…), NOT
         # browsers/docker/system — this is an agent sentinel, Chrome is noise here.
         agents = [p for p in snap["processes"] if p["category"] != "other"]
@@ -97,7 +128,8 @@ class MiniApi:
                   "mem_mb": p["mem_mb"], "flag": sev_by_pid.get(p["pid"])} for p in top]
         return {"system": {"ram_used_gb": s["ram_used_gb"], "ram_total_gb": s["ram_total_gb"],
                            "ram_pct": s["ram_pct"], "cpu_pct": s["cpu_pct"]},
-                "issues": len(findings), "alert": alert, "procs": procs}
+                "issues": len(ai_findings), "alert": alert, "procs": procs,
+                "assessing": assessing}
 
     def _proc(self, pid: int) -> dict | None:
         p = self._proccache.get(pid)

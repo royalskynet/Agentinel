@@ -218,7 +218,11 @@ function renderAlert(){
     return;
   }
   const al=lastData&&lastData.alert;
-  if(!al){ slot.innerHTML=`<div class="clear">✓ No anomalies — all sessions healthy</div>`; return; }
+  if(!al){
+    if(lastData&&lastData.assessing) slot.innerHTML=`<div class="clear" style="color:var(--muted-solid);background:var(--surface-2)">${ic('sparkles',14)} AI is analyzing your agents…</div>`;
+    else slot.innerHTML=`<div class="clear">✓ No anomalies — all sessions healthy</div>`;
+    return;
+  }
   const v=al.pid?verdictLine(al.pid):"";
   slot.innerHTML=`<div class="alert"><div class="alert-main">
       <div class="alert-t">${esc(al.title)}</div>
