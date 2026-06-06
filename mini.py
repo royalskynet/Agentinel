@@ -89,12 +89,10 @@ class MiniApi:
                 alert = {"title": f["title"], "detail": f["detail"],
                          "pid": (f["pids"][0] if f.get("pids") else None)}
                 break
-        # top memory across ALL processes (incl. non-agents like Chrome/Docker),
-        # but skip OS pseudo-processes that aren't actionable.
-        SKIP = {"memcompression", "memory compression", "system", "registry",
-                "system idle process", "vmmem", "vmmemwsl"}
-        real = [p for p in snap["processes"] if (p["name"] or "").lower().replace(".exe", "") not in SKIP]
-        top = sorted(real, key=lambda p: p["mem_mb"], reverse=True)[:5]
+        # only AGENT processes (claude/codex/termhive/node/mcp/ollama…), NOT
+        # browsers/docker/system — this is an agent sentinel, Chrome is noise here.
+        agents = [p for p in snap["processes"] if p["category"] != "other"]
+        top = sorted(agents, key=lambda p: p["mem_mb"], reverse=True)[:5]
         procs = [{"pid": p["pid"], "label": p["label"], "category": p["category"],
                   "mem_mb": p["mem_mb"], "flag": sev_by_pid.get(p["pid"])} for p in top]
         return {"system": {"ram_used_gb": s["ram_used_gb"], "ram_total_gb": s["ram_total_gb"],
