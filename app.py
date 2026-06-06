@@ -171,7 +171,7 @@ class Api:
 
         def worker():
             snap = self.monitor.snapshot()
-            res = ai.assess(snap, which=engine_name)
+            res = ai.assess_cached(snap, which=engine_name)   # shared with the mini panel
             with self._ai_lock:
                 if res.get("ok"):
                     self._assess = {"state": "done", "findings": res.get("findings", []),

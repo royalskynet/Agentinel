@@ -50,8 +50,12 @@ body{background:var(--surface);color:var(--text);padding:14px;border:1px solid v
 
 .alert{display:flex;align-items:flex-start;gap:10px;background:var(--crit-bg);border:1px solid color-mix(in srgb,var(--crit) 30%,transparent);border-radius:8px;padding:10px 11px;margin-bottom:11px;}
 .alert-main{flex:1;min-width:0;}
-.alert-t{font-weight:700;font-size:12.5px;}
-.alert-d{font-size:11.5px;color:var(--muted-solid);line-height:1.5;margin-top:2px;}
+.alert-head{display:flex;align-items:flex-start;gap:8px;}
+.alert-t{font-weight:700;font-size:12.5px;flex:1;min-width:0;}
+.alert-collapse{width:22px;height:22px;border:none;background:none;color:var(--muted-solid);border-radius:5px;cursor:pointer;flex:none;display:grid;place-items:center;}
+.alert-collapse:hover{background:var(--hover);color:var(--text);}
+.alert-d{font-size:11.5px;color:var(--muted-solid);line-height:1.5;margin-top:3px;cursor:help;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
 .mini-verdict{display:flex;gap:7px;align-items:flex-start;margin-top:9px;font-size:11.5px;line-height:1.5;color:var(--text-mid);}
 .mini-verdict .vi{flex:none;margin-top:1px;color:var(--info-tx);}
 .mini-verdict .mv-txt b{color:var(--text);font-weight:700;}
@@ -156,7 +160,7 @@ const CAT_COLOR={"claude-code":"#d98a3a","termhive":"#3f7bf6","codex":"#1fb877",
  "opencode":"#e0962f","mcp-server":"#3f7bf6","dev-server":"#ef4d63","node-other":"#6b7488",
  "python-agent":"#1fb877","ollama":"#a06bf0","claude-desktop":"#d98a3a","other":"#6b7488"};
 const memHist=[],cpuHist=[];
-let lastData=null, qaPid=null, confirmData=null, alertIdx=0;
+let lastData=null, qaPid=null, confirmData=null, alertIdx=0, alertCollapsed=false;
 const procName={};       // pid -> short name for confirm/qa
 
 async function api(){
@@ -174,7 +178,9 @@ const ICONS={
  send:'<path d="M4 12l16-8-6 16-3-6-7-2z"/>',
  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M19 5l-1.4 1.4M6.4 17.6L5 19"/>',
  moon:'<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>',
- maximize:'<path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M3 16v3a2 2 0 0 1 2 2h3"/>'
+ maximize:'<path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M3 16v3a2 2 0 0 1 2 2h3"/>',
+ chevUp:'<path d="M6 15l6-6 6 6"/>',
+ chevDown:'<path d="M6 9l6 6 6-6"/>'
 };
 function ic(name,size=14){return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="display:block;flex:none">${ICONS[name]||""}</svg>`;}
 
@@ -233,16 +239,22 @@ function renderAlert(){
   const nav = alerts.length>1
     ? `<div class="alert-nav"><button class="anav" data-nav="-1">‹</button><span>${alertIdx+1} / ${alerts.length}</span><button class="anav" data-nav="1">›</button></div>`
     : "";
+  const body = alertCollapsed ? "" :
+    `<div class="alert-d" title="${esc(al.detail)}">${esc(al.detail)}</div>${verdict}`;
   slot.innerHTML=`<div class="alert"><div class="alert-main">
-      <div class="alert-t">${esc(al.title)}</div>
-      <div class="alert-d">${esc(al.detail)}</div>
-      ${verdict}
+      <div class="alert-head">
+        <div class="alert-t">${esc(al.title)}</div>
+        <button class="alert-collapse" data-collapse title="${alertCollapsed?'Expand':'Collapse'}">${ic(alertCollapsed?'chevDown':'chevUp',14)}</button>
+      </div>
+      ${body}
     </div>
     <div class="mini-alert-actions">
       ${nav}
       ${al.pid?`<button class="mini-ask" data-ask="${al.pid}">${ic('sparkles',12)} Ask</button>`:""}
       ${al.pid?`<button class="kill" data-end="${al.pid}">End task</button>`:""}
     </div></div>`;
+  const cb=slot.querySelector("[data-collapse]");
+  if(cb) cb.onclick=()=>{ alertCollapsed=!alertCollapsed; renderAlert(); };
   slot.querySelectorAll("[data-nav]").forEach(b=>b.onclick=()=>{
     const n=alerts.length; alertIdx=((alertIdx+Number(b.dataset.nav))%n+n)%n; renderAlert(); startAutoRotate();
   });

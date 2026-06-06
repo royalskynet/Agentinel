@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 
 # ---------------------------------------------------------------------------
@@ -433,6 +434,33 @@ def mini_ask(proc: dict, messages: list[dict], which: str | None = None,
         ctx += f"{who}: {m.get('content','')}\n"
     ctx += "You:"
     return _run_cli(which, ctx, timeout)
+
+
+_DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+_ASSESS_CACHE = os.path.join(_DATA_DIR, "assess_cache.json")
+
+
+def assess_cached(snapshot: dict, which: str | None = None, ttl: float = 180.0) -> dict:
+    """Shared on-disk assessment cache so the mini panel and the full dashboard
+    (separate processes) reuse one AI assessment instead of each running its own.
+    Returns the cached findings if fresh (< ttl), else runs assess() and stores it."""
+    try:
+        with open(_ASSESS_CACHE, encoding="utf-8") as f:
+            c = _json.load(f)
+        if (time.time() - c.get("ts", 0)) < ttl and isinstance(c.get("findings"), list):
+            return {"ok": True, "findings": c["findings"], "engine": c.get("engine"), "cached": True}
+    except (OSError, ValueError):
+        pass
+    res = assess(snapshot, which=which)
+    if res.get("ok"):
+        try:
+            os.makedirs(_DATA_DIR, exist_ok=True)
+            with open(_ASSESS_CACHE, "w", encoding="utf-8") as f:
+                _json.dump({"ts": time.time(), "findings": res.get("findings", []),
+                            "engine": res.get("engine")}, f, ensure_ascii=False)
+        except OSError:
+            pass
+    return res
 
 
 def assess(snapshot: dict, which: str | None = None, timeout: float = 150.0) -> dict:

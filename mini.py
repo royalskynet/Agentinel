@@ -87,7 +87,7 @@ class MiniApi:
 
         def worker():
             snap = self.monitor.snapshot()
-            res = ai.assess(snap)
+            res = ai.assess_cached(snap)   # shared with the dashboard
             with self._lock:
                 if res.get("ok"):
                     self._assess = {"state": "done", "findings": res.get("findings", []), "ts": time.time()}
