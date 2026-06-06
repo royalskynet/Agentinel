@@ -36,7 +36,7 @@ body{background:var(--surface);color:var(--text);padding:14px;border:1px solid v
 .status i{width:7px;height:7px;border-radius:50%;}
 .status.crit{background:var(--crit-bg);color:var(--crit-tx);} .status.crit i{background:var(--crit);}
 .status.ok{background:var(--ok-bg);color:var(--ok-tx);} .status.ok i{background:var(--ok);}
-.mini-x{width:24px;height:24px;border:none;background:none;color:var(--muted-solid);border-radius:6px;cursor:pointer;font-size:13px;flex:none;}
+.mini-x{width:24px;height:24px;border:none;background:none;color:var(--muted-solid);border-radius:6px;cursor:pointer;flex:none;display:grid;place-items:center;}
 .mini-x:hover{background:var(--hover);color:var(--text);}
 
 .tiles{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:11px;}
@@ -77,7 +77,7 @@ body{background:var(--surface);color:var(--text);padding:14px;border:1px solid v
 .mini-qa-head{display:flex;align-items:center;gap:7px;margin-bottom:9px;}
 .mini-qa-title{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;flex:1;min-width:0;color:var(--accent);}
 .mini-qa-title span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text);}
-.mini-qa-x{width:22px;height:22px;border:none;background:none;color:var(--muted-solid);border-radius:5px;cursor:pointer;flex:none;}
+.mini-qa-x{width:22px;height:22px;border:none;background:none;color:var(--muted-solid);border-radius:5px;cursor:pointer;flex:none;display:grid;place-items:center;}
 .mini-qa-x:hover{background:var(--hover);color:var(--text);}
 .mini-qa-thread{display:flex;flex-direction:column;gap:10px;}
 .mini-qa-thread:not(:empty){margin-bottom:10px;}
@@ -123,10 +123,10 @@ body{background:var(--surface);color:var(--text);padding:14px;border:1px solid v
 </head>
 <body>
   <div class="head">
-    <div class="brand"><div class="mark">🛡</div>
+    <div class="brand"><div class="mark" id="mark"></div>
       <div><div class="title">Agentinel</div><div class="sub">resource sentinel</div></div></div>
     <span class="status ok" id="status"><i></i><span id="statusTxt">All clear</span></span>
-    <button class="mini-x" id="closeBtn" title="Hide (still in tray)">✕</button>
+    <button class="mini-x" id="closeBtn" title="Hide (still in tray)"></button>
   </div>
 
   <div class="tiles">
@@ -143,8 +143,8 @@ body{background:var(--surface);color:var(--text);padding:14px;border:1px solid v
   <div class="proc-list" id="procList"></div>
 
   <div class="foot">
-    <button class="open" id="openBtn">⤢ Open full dashboard</button>
-    <button class="icon-btn" id="themeBtn" title="Toggle theme">◐</button>
+    <button class="open" id="openBtn"></button>
+    <button class="icon-btn" id="themeBtn" title="Toggle theme"></button>
   </div>
 
 <script>
@@ -164,11 +164,31 @@ async function api(){
 }
 function esc(s){return (s??"").toString().replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
 function fmtMem(mb){return mb>=1024?(mb/1024).toFixed(1)+"GB":Math.round(mb)+"MB";}
+const ICONS={
+ shield:'<path d="M12 2l8 3v6c0 5-3.5 8.5-8 11-4.5-2.5-8-6-8-11V5l8-3z"/>',
+ sparkles:'<path d="M12 3l1.8 4.7L18.5 9.5 13.8 11.3 12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3z"/>',
+ x:'<path d="M18 6L6 18M6 6l12 12"/>',
+ pause:'<path d="M9 5v14M15 5v14"/>',
+ send:'<path d="M4 12l16-8-6 16-3-6-7-2z"/>',
+ sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M19 5l-1.4 1.4M6.4 17.6L5 19"/>',
+ moon:'<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>',
+ maximize:'<path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M3 16v3a2 2 0 0 1 2 2h3"/>'
+};
+function ic(name,size=14){return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="display:block;flex:none">${ICONS[name]||""}</svg>`;}
+
 function spark(el,hist,color){
   if(hist.length<2){el.innerHTML="";return;}
-  const max=Math.max(...hist,1),n=hist.length;
-  const pts=hist.map((v,i)=>`${(i/(n-1))*100},${26-(v/max)*24-1}`).join(" ");
-  el.innerHTML=`<polygon class="spark-fill" fill="${color}" points="0,26 ${pts} 100,26"/><polyline class="spark-line" stroke="${color}" points="${pts}"/>`;
+  const w=100,h=26,n=hist.length;
+  const min=Math.min(...hist),max=Math.max(...hist),rng=(max-min)||1;
+  const step=w/(n-1);
+  const pts=hist.map((v,i)=>[i*step, h-3-((v-min)/rng)*(h-6)]);
+  const line=pts.map((p,i)=>(i?"L":"M")+p[0].toFixed(1)+" "+p[1].toFixed(1)).join(" ");
+  const area=line+` L${w} ${h} L0 ${h} Z`;
+  const gid="g"+Math.abs(color.split("").reduce((a,c)=>a+c.charCodeAt(0),0));
+  el.innerHTML=`<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">`+
+    `<stop offset="0%" stop-color="${color}" stop-opacity="0.30"/><stop offset="100%" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>`+
+    `<path d="${area}" fill="url(#${gid})"/>`+
+    `<path d="${line}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`;
 }
 
 async function tick(){
@@ -206,17 +226,17 @@ function renderAlert(){
       ${v}
     </div>
     <div class="mini-alert-actions">
-      ${al.pid?`<button class="mini-ask" data-ask="${al.pid}">✦ Ask</button>`:""}
-      ${al.pid?`<button class="kill" data-end="${al.pid}">Kill</button>`:""}
+      ${al.pid?`<button class="mini-ask" data-ask="${al.pid}">${ic('sparkles',12)} Ask</button>`:""}
+      ${al.pid?`<button class="kill" data-end="${al.pid}">End task</button>`:""}
     </div></div>`;
   if(al.pid) loadVerdict(al.pid);
 }
 
 function verdictLine(pid){
   const v=verdictCache[pid];
-  if(!v||v.state==="running") return `<div class="mini-verdict"><span class="vi">✦</span><span class="mv-txt"><b>AI:</b> analyzing…</span></div>`;
+  if(!v||v.state==="running") return `<div class="mini-verdict"><span class="vi">${ic('sparkles',13)}</span><span class="mv-txt"><b>AI:</b> analyzing…</span></div>`;
   if(v.state==="error") return "";
-  return `<div class="mini-verdict"><span class="vi">✦</span><span class="mv-txt"><b>AI:</b> ${esc(v.verdict)}<span class="mini-conf ${v.confidence}">${v.confidence} confidence</span></span></div>`;
+  return `<div class="mini-verdict"><span class="vi">${ic('sparkles',13)}</span><span class="mv-txt"><b>AI:</b> ${esc(v.verdict)}<span class="mini-conf ${v.confidence}">${v.confidence} confidence</span></span></div>`;
 }
 async function loadVerdict(pid){
   const c=verdictCache[pid];
@@ -241,8 +261,8 @@ function renderProcs(){
       <span class="proc-bar"><i style="width:${w}%;background:${color}"></i></span>
       <span class="proc-mem">${fmtMem(p.mem_mb)}</span>
       <span class="proc-acts">
-        <button class="proc-btn" data-ask="${p.pid}" title="Ask AI">✦</button>
-        <button class="proc-btn kill" data-end="${p.pid}" title="End">⏻</button>
+        <button class="proc-btn" data-ask="${p.pid}" title="Ask AI">${ic('sparkles',12)}</button>
+        <button class="proc-btn kill" data-end="${p.pid}" title="End task">${ic('pause',12)}</button>
       </span>`;
     pl.appendChild(row);
   }
@@ -261,12 +281,12 @@ function renderQA(){
      <button data-chip="Will I lose work?">Will I lose work?</button>
      <button data-chip="${flagged?'Why is it flagged?':'Should I end it?'}">${flagged?'Why is it flagged?':'Should I end it?'}</button></div>`:"";
   slot.innerHTML=`<div class="mini-qa">
-    <div class="mini-qa-head"><span class="mini-qa-title">✦ <span>Ask about ${esc(name)}</span></span>
-      <button class="mini-qa-x" id="qaX">✕</button></div>
+    <div class="mini-qa-head"><span class="mini-qa-title">${ic('sparkles',14)} <span>Ask about ${esc(name)}</span></span>
+      <button class="mini-qa-x" id="qaX">${ic('x',13)}</button></div>
     <div class="mini-qa-thread">${threadHtml}</div>
     ${chips}
     <div class="mini-qa-input"><input id="qaInput" placeholder="Ask anything about ${esc(name)}…" autofocus />
-      <button id="qaSend">➤</button></div>
+      <button id="qaSend">${ic('send',15)}</button></div>
     <button class="mini-qa-escalate" id="qaOpen">Open full chat →</button></div>`;
   $("qaX").onclick=()=>{qaPid=null;window.__qa=null;renderQA();};
   $("qaOpen").onclick=async()=>{const api2=await api();api2.open_dashboard();};
@@ -301,10 +321,18 @@ document.addEventListener("click",async(e)=>{
   if(ask){ openQA(Number(ask)); return; }
   if(end){ const pid=Number(end); confirmData={pid,name:(procName[pid]||"PID "+pid),mem:null}; renderAlert(); return; }
 });
+function setThemeIcon(){const dark=document.documentElement.getAttribute("data-theme")==="dark";$("themeBtn").innerHTML=ic(dark?"sun":"moon",15);}
+function setChrome(){
+  $("mark").innerHTML=ic("shield",16);
+  $("closeBtn").innerHTML=ic("x",13);
+  $("openBtn").innerHTML=ic("maximize",15)+"<span>Open full dashboard</span>";
+  setThemeIcon();
+}
 $("openBtn").onclick=async()=>{const a=await api();a.open_dashboard();};
 $("closeBtn").onclick=async()=>{const a=await api();if(a.hide_panel)a.hide_panel();};
-$("themeBtn").onclick=()=>{const c=document.documentElement.getAttribute("data-theme");document.documentElement.setAttribute("data-theme",c==="dark"?"light":"dark");};
+$("themeBtn").onclick=()=>{const c=document.documentElement.getAttribute("data-theme");document.documentElement.setAttribute("data-theme",c==="dark"?"light":"dark");setThemeIcon();};
 
+setChrome();
 (async()=>{ await tick(); setInterval(tick,2500); })();
 </script>
 </body>
