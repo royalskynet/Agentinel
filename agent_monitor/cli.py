@@ -262,6 +262,15 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    # Force UTF-8 stdio. Windows' locale codec (cp950/cp1252) can't encode the
+    # ✓/✗/box glyphs or emoji we print, and crashes the moment stdout isn't a
+    # UTF-8 TTY (i.e. piped to a file, jq, or another tool). This also keeps
+    # `scan --json` / `advise --json` byte-clean for downstream consumers.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
     args = _build_parser().parse_args(argv)
     return args.func(args)
 
