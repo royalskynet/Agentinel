@@ -218,6 +218,7 @@ class ProcInfo:
     parent_name: str
     parent_alive: bool
     children: int
+    idle_min: float = 0.0   # minutes since this process last used CPU (observed)
     ports: list = field(default_factory=list)
     cmdline: str = ""
 
@@ -249,9 +250,22 @@ class Monitor:
         self._static: dict[int, dict] = {}
         self._ports_cache: dict[int, list] = {}
         self._ports_at: float = 0.0
+        # per-pid timestamp of the last time we saw it use CPU — lets us report
+        # "idle for X" (a far better zombie signal than raw uptime). Only as
+        # accurate as how long Agentinel has been observing.
+        self._last_active: dict[int, float] = {}
         # scan() mutates shared caches; serialize so the background warm-up and
         # the UI's polling calls can't race on the dicts.
         self._lock = threading.Lock()
+
+    IDLE_CPU_EPS = 0.3  # CPU% below this counts as "not active" this tick
+
+    def _idle_min(self, pid: int, cpu: float, now: float) -> float:
+        la = self._last_active.get(pid)
+        if la is None or cpu >= self.IDLE_CPU_EPS:
+            la = now
+            self._last_active[pid] = la
+        return round((now - la) / 60, 1)
 
     def _static_for(self, proc: "psutil.Process", info: dict) -> dict:
         pid = info["pid"]
@@ -340,10 +354,12 @@ class Monitor:
             raw.append((p, info))
 
         live_pids = set(name_by_pid)
-        # prune dead pids from both caches
+        # prune dead pids from all caches
         for dead in [pid for pid in self._cache if pid not in live_pids]:
             self._cache.pop(dead, None)
             self._static.pop(dead, None)
+            self._last_active.pop(dead, None)
+        self._name_by_pid = name_by_pid   # kept for the tree builder
 
         for p, info in raw:
             candidate = _is_candidate(info["name"])
@@ -403,12 +419,83 @@ class Monitor:
                 parent_name=parent_name,
                 parent_alive=parent_alive,
                 children=child_count.get(info["pid"], 0),
+                idle_min=self._idle_min(info["pid"], cpu, now),
                 ports=sorted(ports.get(info["pid"], [])),
                 cmdline=static["cmdline"],
             ))
 
         results.sort(key=lambda r: r.mem_mb, reverse=True)
         return results
+
+    # -- process tree (agent → spawned shells/children) ------------------
+    # Roots are the "primary" agent processes; their FULL descendant subtree is
+    # included (even low-RAM cmd/bash/node shells that claude/codex spawn), so
+    # the user can see who spawned what. Runs on demand, not every refresh.
+    # only the primary agent CLIs anchor a tree; their spawned node/cmd/bash
+    # helpers show up nested underneath rather than as their own roots.
+    _TREE_ROOT_CATS = {"claude-code", "codex", "gemini-cli", "opencode",
+                       "hermes", "termhive"}
+    _TREE_SKIP_NAMES = {"conhost.exe", "conhost"}  # pure console-host noise
+
+    def agent_trees(self) -> list[dict]:
+        with self._lock:
+            return self._agent_trees_locked()
+
+    def _agent_trees_locked(self) -> list[dict]:
+        now = time.time()
+        info: dict[int, dict] = {}
+        children: dict[int, list] = {}
+        for proc in psutil.process_iter(["pid", "ppid", "name"]):
+            try:
+                i = proc.info
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+            info[i["pid"]] = i
+            children.setdefault(i["ppid"], []).append(i["pid"])
+
+        def cat_of(pid):
+            st = self._static.get(pid)
+            return st["category"] if st else "other"
+
+        def mem_of(pid):
+            try:
+                return round(psutil.Process(pid).memory_info().rss / 1024**2, 1)
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                return 0.0
+
+        def build(pid, depth=0):
+            st = self._static.get(pid)
+            node = {
+                "pid": pid,
+                "name": info.get(pid, {}).get("name", ""),
+                "label": st["label"] if st else (info.get(pid, {}).get("name") or str(pid)),
+                "category": cat_of(pid),
+                "mem_mb": mem_of(pid),
+                "idle_min": round((now - self._last_active.get(pid, now)) / 60, 1),
+                "children": [],
+            }
+            if depth < 30:
+                for c in sorted(children.get(pid, [])):
+                    if c == pid or (info.get(c, {}).get("name") or "").lower() in self._TREE_SKIP_NAMES:
+                        continue
+                    node["children"].append(build(c, depth + 1))
+            return node
+
+        roots = []
+        for pid, i in info.items():
+            if cat_of(pid) not in self._TREE_ROOT_CATS:
+                continue
+            if cat_of(i["ppid"]) in self._TREE_ROOT_CATS:   # nested under another agent
+                continue
+            roots.append(pid)
+
+        trees = [build(pid) for pid in roots]
+
+        def subtree_mem(n):
+            return n["mem_mb"] + sum(subtree_mem(c) for c in n["children"])
+
+        trees.sort(key=subtree_mem, reverse=True)
+        return trees
 
     # -- anomaly rules ----------------------------------------------------
     def findings(self, procs: list[ProcInfo], sysinfo: dict) -> list[Finding]:
@@ -433,13 +520,16 @@ class Monitor:
         idle_cats = ("claude-code", "termhive", "codex", "gemini-cli",
                      "opencode", "hermes", "python-agent")
         for p in procs:
-            if p.category in idle_cats and p.mem_mb >= 1000 and p.cpu < 1.0 and p.age_hr >= 6:
+            # idle for ≥2h is a far better zombie signal than raw uptime — a
+            # session can be hours old yet still in active use.
+            if p.category in idle_cats and p.idle_min >= 120 and p.mem_mb >= 300:
                 if not any(p.pid in f.pids for f in out):
+                    hrs = p.idle_min / 60
                     out.append(Finding(
-                        "info", "idle-session",
+                        "warn", "idle-session",
                         f"閒置 session:{p.label}",
-                        f"PID {p.pid} 佔 {p.mem_mb:.0f} MB 但 CPU 幾乎為 0,已 {p.age_hr:.0f} 小時,"
-                        f"可能是忘了關的 agent session。",
+                        f"PID {p.pid} 已 {hrs:.1f} 小時沒有任何 CPU 活動(佔 {p.mem_mb:.0f} MB),"
+                        f"很可能是忘了關的殭屍 session。",
                         [p.pid], "review",
                     ))
 

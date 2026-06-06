@@ -211,6 +211,16 @@ main { flex: 1; overflow: auto; padding: 16px 18px 60px; }
 .flag-dot.critical { background: var(--crit); }
 .flag-dot.warn { background: var(--warn); }
 .flag-dot.info { background: var(--info); }
+.p-idle { font-size: 10px; color: var(--muted); margin-top: 2px; }
+.p-idle.hot { color: var(--warn); font-weight: 600; }
+
+/* tree view */
+.tree-row { display: flex; align-items: center; gap: 10px; padding: 7px 14px; border-bottom: 1px solid #20262f; font-size: 13px; }
+.tree-row:hover { background: #12171e; }
+.tree-row .tnode { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 7px; }
+.tree-row .tbranch { color: var(--muted); }
+.tree-row .tcol { width: 72px; text-align: right; flex: none; }
+.tree-row .num.hot { color: var(--warn); font-weight: 600; }
 
 /* ---- AI drawer ---- */
 .drawer {

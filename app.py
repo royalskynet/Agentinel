@@ -176,6 +176,13 @@ class Api:
         with self._ai_lock:
             return dict(self._assess)
 
+    def process_tree(self) -> dict:
+        """Agent processes with their spawned descendant subtrees (incl. shells)."""
+        try:
+            return {"ok": True, "trees": self.monitor.agent_trees()}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e)}
+
     # ---- disk / storage ----
     def disk_drives(self) -> dict:
         """Instant per-drive usage (no hotspot sizing)."""

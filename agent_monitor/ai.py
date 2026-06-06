@@ -155,9 +155,11 @@ def build_system_context(snapshot: dict) -> str:
     lines.append("")
     lines.append("=== 目前 top 20 程序 (依記憶體排序) ===")
     for p in procs:
+        idle = p.get("idle_min", 0)
+        idle_str = f"{idle/60:.1f}h" if idle >= 60 else f"{idle:.0f}m"
         lines.append(
             f"PID {p['pid']} | {p['label']} | {p['category']} | "
-            f"{p['mem_mb']:.0f}MB | CPU {p['cpu']}% | {p['age_hr']}h | "
+            f"{p['mem_mb']:.0f}MB | CPU {p['cpu']}% | 存活 {p['age_hr']}h | 閒置 {idle_str} | "
             f"parent={p['parent_name']}({'alive' if p['parent_alive'] else 'GONE'}) | "
             f"ports={p['ports']}"
         )

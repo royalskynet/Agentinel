@@ -44,6 +44,11 @@ function fmtAge(hr) {
   if (hr >= 1) return hr.toFixed(0) + "h";
   return Math.round(hr * 60) + "m";
 }
+function fmtIdle(min) {
+  if (min >= 1440) return (min / 1440).toFixed(1) + "d";
+  if (min >= 60) return (min / 60).toFixed(1) + "h";
+  return Math.round(min) + "m";
+}
 
 async function api() {
   // wait until pywebview bridge is ready
@@ -91,7 +96,7 @@ function render(d) {
 
   // ---- process list ----
   lastProcs = d.processes || [];
-  renderProcs();
+  renderProcView();
 }
 
 // Findings come from two sources at different cadences: the rule engine (every
@@ -214,6 +219,49 @@ function renderProcs() {
   for (const p of applySort(lastProcs)) pl.appendChild(procRow(p));
 }
 
+// ---- tree view (agent → spawned shells/children) ----
+let treeMode = false;
+$("treeToggle").addEventListener("change", (e) => {
+  treeMode = e.target.checked;
+  $("procHead").style.display = treeMode ? "none" : "";
+  renderProcView();
+});
+
+function renderProcView() {
+  if (treeMode) loadTree();
+  else renderProcs();
+}
+
+async function loadTree() {
+  const a = await api();
+  const r = await a.process_tree();
+  const pl = $("procList");
+  if (!r || !r.ok) { pl.innerHTML = `<div style="padding:20px;color:var(--crit)">樹載入失敗</div>`; return; }
+  if (!r.trees.length) { pl.innerHTML = `<div style="padding:20px;color:var(--muted)">沒有偵測到 agent 程序樹(claude/codex/termhive…)</div>`; return; }
+  pl.innerHTML = "";
+  const walk = (n, depth) => { pl.appendChild(treeRow(n, depth)); for (const c of n.children) walk(c, depth + 1); };
+  for (const t of r.trees) walk(t, 0);
+}
+
+function treeRow(n, depth) {
+  const row = document.createElement("div");
+  row.className = "tree-row";
+  row.innerHTML = `
+    <div class="tnode" style="padding-left:${depth * 20}px" title="PID ${n.pid}">
+      ${depth ? '<span class="tbranch">└─</span> ' : ""}
+      <span class="p-label">${esc(n.label)}</span>
+      <span class="cat-chip">${CAT_LABELS[n.category] || n.category}</span>
+      <span class="p-pid">PID ${n.pid}</span>
+    </div>
+    <div class="${memClass(n.mem_mb)} tcol">${fmtMem(n.mem_mb)}</div>
+    <div class="num tcol${n.idle_min >= 120 ? " hot" : ""}" title="閒置">閒 ${fmtIdle(n.idle_min)}</div>
+    <div class="row-actions">
+      <button class="btn mini ai-mini" data-aiask="${n.pid}" data-ailabel="${esc(n.label)}" title="問 AI">🔍</button>
+      <button class="btn danger mini" data-kill="${n.pid}" data-tree="true" title="關閉含子程序">關閉樹</button>
+    </div>`;
+  return row;
+}
+
 function updateSortInd() {
   document.querySelectorAll(".table-head .sortable").forEach((el) => {
     const ind = el.querySelector(".sort-ind");
@@ -278,7 +326,7 @@ function procRow(p) {
     <div><span class="cat-chip">${CAT_LABELS[p.category] || p.category}</span></div>
     <div class="${memClass(p.mem_mb)}">${fmtMem(p.mem_mb)}</div>
     <div class="${cpuCls}">${p.cpu}%</div>
-    <div class="num">${fmtAge(p.age_hr)}</div>
+    <div class="num">${fmtAge(p.age_hr)}<div class="p-idle${p.idle_min >= 120 ? " hot" : ""}" title="閒置:距上次 CPU 活動">閒 ${fmtIdle(p.idle_min)}</div></div>
     <div><span class="${parentCls}">${parentTxt}</span> ${ports}</div>
     <div class="row-actions">
       <button class="btn mini ai-mini" data-aiask="${p.pid}" data-ailabel="${esc(p.label)}" title="問 AI:這是什麼程序?">🔍 AI</button>

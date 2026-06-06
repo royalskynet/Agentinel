@@ -39,6 +39,7 @@
       <button class="btn ai" id="aiBtn">⚡ 問 AI 分析</button>
       <label class="toggle"><input type="checkbox" id="noiseToggle" checked /> 顯示全部程序</label>
       <label class="toggle"><input type="checkbox" id="autoToggle" checked /> 自動刷新資源</label>
+      <label class="toggle"><input type="checkbox" id="treeToggle" /> 樹狀檢視</label>
     </div>
   </header>
 
@@ -65,7 +66,7 @@
       </div>
       <section id="findings" class="findings"></section>
       <section class="table-wrap">
-        <div class="table-head">
+        <div class="table-head" id="procHead">
           <span class="sortable" data-sort="label">程序<span class="sort-ind"></span></span>
           <span class="sortable" data-sort="category">分類<span class="sort-ind"></span></span>
           <span class="sortable" data-sort="mem_mb">記憶體<span class="sort-ind"></span></span>
