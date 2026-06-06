@@ -21,7 +21,7 @@ import webview
 from PIL import Image, ImageDraw
 import pystray
 
-from agent_monitor import engine, actions
+from agent_monitor import engine, actions, ai
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MINI_UI = os.path.join(HERE, "ui", "mini.html")
@@ -55,11 +55,21 @@ class MiniApi:
         self.monitor.scan()          # prime cpu counters
         self.window = None           # set after window creation
         self.visible = True          # window starts shown
+        self._lock = threading.Lock()
+        self._verdicts: dict[int, dict] = {}   # pid -> {state, verdict, confidence}
+        self._asks: dict[int, dict] = {}       # pid -> {state, thread:[{q,a}]}
+        self._proccache: dict[int, dict] = {}  # pid -> full ProcInfo (for AI context)
 
     def mini_snapshot(self) -> dict:
         snap = self.monitor.snapshot()
         s = snap["system"]
         findings = snap.get("findings", [])
+        sev_by_pid = {}
+        for f in findings:
+            for pid in f.get("pids", []):
+                sev_by_pid.setdefault(pid, f["severity"])
+        # cache full proc dicts (with cmdline) for AI context
+        self._proccache = {p["pid"]: p for p in snap["processes"]}
         # top actionable alert (critical first, then warn)
         alert = None
         for sev in ("critical", "warn"):
@@ -68,13 +78,92 @@ class MiniApi:
                 alert = {"title": f["title"], "detail": f["detail"],
                          "pid": (f["pids"][0] if f.get("pids") else None)}
                 break
-        agents = [p for p in snap["processes"] if p["category"] != "other"]
-        top = sorted(agents, key=lambda p: p["mem_mb"], reverse=True)[:4]
-        procs = [{"label": p["label"], "category": p["category"], "mem_mb": p["mem_mb"]}
-                 for p in top]
+        # top memory across ALL processes (incl. non-agents like Chrome/Docker),
+        # but skip OS pseudo-processes that aren't actionable.
+        SKIP = {"memcompression", "memory compression", "system", "registry",
+                "system idle process", "vmmem", "vmmemwsl"}
+        real = [p for p in snap["processes"] if (p["name"] or "").lower().replace(".exe", "") not in SKIP]
+        top = sorted(real, key=lambda p: p["mem_mb"], reverse=True)[:5]
+        procs = [{"pid": p["pid"], "label": p["label"], "category": p["category"],
+                  "mem_mb": p["mem_mb"], "flag": sev_by_pid.get(p["pid"])} for p in top]
         return {"system": {"ram_used_gb": s["ram_used_gb"], "ram_total_gb": s["ram_total_gb"],
                            "ram_pct": s["ram_pct"], "cpu_pct": s["cpu_pct"]},
                 "issues": len(findings), "alert": alert, "procs": procs}
+
+    def _proc(self, pid: int) -> dict | None:
+        p = self._proccache.get(pid)
+        if p:
+            return p
+        for x in self.monitor.snapshot(include_noise=True)["processes"]:
+            if x["pid"] == pid:
+                return x
+        return None
+
+    # ---- AI verdict (one-line "safe to end?"), async + cached per pid ----
+    def verdict_get(self, pid: int) -> dict:
+        pid = int(pid)
+        with self._lock:
+            v = self._verdicts.get(pid)
+            if v and v["state"] in ("done", "error"):
+                return dict(v)
+            if v and v["state"] == "running":
+                return {"state": "running"}
+            self._verdicts[pid] = {"state": "running"}
+        proc = self._proc(pid)
+
+        def worker():
+            res = ai.verdict(proc) if proc else {"ok": False, "error": "gone"}
+            with self._lock:
+                if res.get("ok"):
+                    self._verdicts[pid] = {"state": "done", "verdict": res["verdict"],
+                                           "confidence": res.get("confidence", "medium")}
+                else:
+                    self._verdicts[pid] = {"state": "error", "error": res.get("error", "")}
+
+        threading.Thread(target=worker, daemon=True).start()
+        return {"state": "running"}
+
+    # ---- inline Q&A, async + per-pid thread ----
+    def ask_send(self, pid: int, question: str) -> dict:
+        pid = int(pid)
+        q = (question or "").strip()
+        if not q:
+            return {"state": "idle"}
+        with self._lock:
+            a = self._asks.setdefault(pid, {"state": "idle", "thread": []})
+            if a["state"] == "running":
+                return {"state": "running"}
+            a["thread"].append({"q": q, "a": None})
+            a["state"] = "running"
+            thread = list(a["thread"])
+        proc = self._proc(pid)
+        messages = []
+        for turn in thread:
+            messages.append({"role": "user", "content": turn["q"]})
+            if turn["a"]:
+                messages.append({"role": "assistant", "content": turn["a"]})
+
+        def worker():
+            res = ai.mini_ask(proc, messages) if proc else {"ok": False, "error": "gone"}
+            ans = res.get("text", "") if res.get("ok") else ("(" + res.get("error", "failed") + ")")
+            with self._lock:
+                a2 = self._asks.get(pid)
+                if a2 and a2["thread"]:
+                    a2["thread"][-1]["a"] = ans
+                    a2["state"] = "done"
+
+        threading.Thread(target=worker, daemon=True).start()
+        return {"state": "running"}
+
+    def ask_get(self, pid: int) -> dict:
+        with self._lock:
+            a = self._asks.get(int(pid))
+            return {"state": a["state"], "thread": list(a["thread"])} if a else {"state": "idle", "thread": []}
+
+    def ask_reset(self, pid: int) -> dict:
+        with self._lock:
+            self._asks.pop(int(pid), None)
+        return {"ok": True}
 
     def kill(self, pid: int) -> dict:
         return actions.kill(int(pid))

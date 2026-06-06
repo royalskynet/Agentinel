@@ -381,6 +381,56 @@ _ASSESS_PRIMER = (
 )
 
 
+# ---------------------------------------------------------------------------
+# Mini-panel AI: a one-line "safe to end?" verdict + a free-text Q&A. English,
+# to match the redesign. Keeps the glance-sized panel trustworthy.
+# ---------------------------------------------------------------------------
+_VERDICT_PRIMER = (
+    "You judge a single process on the user's machine and tell them whether it is safe to end. "
+    "Reply with ONLY JSON, no other text: "
+    '{"verdict":"one short sentence","confidence":"high|medium|low"}. '
+    "Verdict style examples: 'Safe to end — grew while idle, no unsaved work.', "
+    "'Not a leak — holding a loaded model; ending reclaims the RAM.', "
+    "'Normal for a browser — not an agent; quit it from the app.'. Keep the verdict under ~18 words."
+)
+
+_MINI_ASK_PRIMER = (
+    "You are a concise resource assistant answering questions about ONE process, in English. "
+    "Use the process info below. 1-2 sentences, practical. Only advise; never claim to have acted. "
+    "If you can't tell from the info, say so and suggest opening the full chat."
+)
+
+
+def verdict(proc: dict, which: str | None = None, timeout: float = 90.0) -> dict:
+    which = which or preferred()
+    if not which:
+        return {"ok": False, "error": "no-cli"}
+    res = _run_cli(which, _VERDICT_PRIMER + "\n\n" + build_process_context(proc), timeout)
+    if not res.get("ok"):
+        return {"ok": False, "error": res.get("error", "cli-failed")}
+    data = _extract_json(res.get("text", ""))
+    if not data or "verdict" not in data:
+        return {"ok": True, "engine": res.get("engine"),
+                "verdict": (res.get("text", "").strip()[:180] or "No clear verdict."),
+                "confidence": "medium"}
+    conf = data.get("confidence") if data.get("confidence") in ("high", "medium", "low") else "medium"
+    return {"ok": True, "engine": res.get("engine"),
+            "verdict": str(data.get("verdict", ""))[:220], "confidence": conf}
+
+
+def mini_ask(proc: dict, messages: list[dict], which: str | None = None,
+             timeout: float = 90.0) -> dict:
+    which = which or preferred()
+    if not which:
+        return {"ok": False, "error": "no-cli"}
+    ctx = _MINI_ASK_PRIMER + "\n\n" + build_process_context(proc) + "\n\n=== conversation ===\n"
+    for m in messages:
+        who = "User" if m.get("role") == "user" else "You"
+        ctx += f"{who}: {m.get('content','')}\n"
+    ctx += "You:"
+    return _run_cli(which, ctx, timeout)
+
+
 def assess(snapshot: dict, which: str | None = None, timeout: float = 150.0) -> dict:
     """Ask the CLI to write contextual findings. Returns {ok, findings, engine}
     or {ok: False} so the UI can fall back to the rule-engine findings."""

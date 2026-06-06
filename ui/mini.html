@@ -4,43 +4,40 @@
 <meta charset="UTF-8" />
 <title>Agentinel Mini</title>
 <style>
-/* ---- design tokens (from the redesign system) ---- */
 :root{
-  --accent:#3f7bf6; --accent-strong:#2f63e0;
+  --accent:#3f7bf6; --accent-strong:#2f63e0; --accent-soft:rgba(63,123,246,.12); --accent-ring:rgba(63,123,246,.35);
   --crit:#ef4d63; --warn:#e0962f; --ok:#1fb877;
   --sans:"Hanken Grotesk",-apple-system,"Segoe UI","PingFang TC",system-ui,sans-serif;
   --mono:"JetBrains Mono",ui-monospace,"SF Mono",Consolas,monospace;
 }
 [data-theme="dark"]{
-  --surface:rgba(40,42,52,0.96); --surface-2:#181c26; --border:#242a37; --border-soft:#1c212c;
+  --surface:rgba(40,42,52,0.97); --surface-2:#181c26; --border:#242a37; --border-soft:#1c212c;
   --text:#e9edf5; --text-mid:#aab3c4; --muted-solid:#818b9e; --faint:#5a6376;
-  --crit-bg:rgba(239,77,99,.14); --crit-tx:#ff8a99; --ok-bg:rgba(31,184,119,.14); --ok-tx:#59d9a4;
-  --hover:#1a1f2b; --track:#232938;
+  --crit-bg:rgba(239,77,99,.14); --crit-tx:#ff8a99; --warn-bg:rgba(224,150,47,.14); --warn-tx:#f0bd6e;
+  --ok-bg:rgba(31,184,119,.14); --ok-tx:#59d9a4; --info-tx:#8fb4fb; --hover:#1a1f2b; --track:#232938;
 }
 [data-theme="light"]{
-  --surface:rgba(249,250,253,0.97); --surface-2:#f5f7fb; --border:#e3e8f0; --border-soft:#edf0f6;
+  --surface:rgba(249,250,253,0.98); --surface-2:#f5f7fb; --border:#e3e8f0; --border-soft:#edf0f6;
   --text:#161b25; --text-mid:#4d566b; --muted-solid:#6b7488; --faint:#9aa2b4;
-  --crit-bg:rgba(239,77,99,.10); --crit-tx:#cc2d44; --ok-bg:rgba(31,184,119,.12); --ok-tx:#0e8a55;
-  --hover:#f3f5fa; --track:#e7ebf2;
+  --crit-bg:rgba(239,77,99,.10); --crit-tx:#cc2d44; --warn-bg:rgba(224,150,47,.12); --warn-tx:#a96a0e;
+  --ok-bg:rgba(31,184,119,.12); --ok-tx:#0e8a55; --info-tx:#2f63e0; --hover:#f3f5fa; --track:#e7ebf2;
 }
 *{box-sizing:border-box;}
 html,body{margin:0;height:100%;overflow:hidden;font-family:var(--sans);}
-body{background:var(--surface);color:var(--text);padding:14px;
-  border:1px solid var(--border);border-radius:10px;
-  -webkit-user-select:none;user-select:none;}
+body{background:var(--surface);color:var(--text);padding:14px;border:1px solid var(--border);border-radius:10px;
+  -webkit-user-select:none;user-select:none;overflow-y:auto;}
 
 .head{display:flex;align-items:center;gap:10px;margin-bottom:13px;}
 .brand{display:flex;align-items:center;gap:9px;flex:1;min-width:0;}
-.mark{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;
-  background:linear-gradient(150deg,var(--accent),var(--accent-strong));flex:none;
-  color:#fff;font-size:15px;}
+.mark{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;background:linear-gradient(150deg,var(--accent),var(--accent-strong));flex:none;color:#fff;font-size:15px;}
 .title{font-weight:800;font-size:14px;letter-spacing:-.01em;}
 .sub{font-size:11px;color:var(--muted-solid);}
-.status{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;
-  padding:3px 9px;border-radius:6px;white-space:nowrap;}
+.status{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;padding:3px 9px;border-radius:6px;white-space:nowrap;}
 .status i{width:7px;height:7px;border-radius:50%;}
 .status.crit{background:var(--crit-bg);color:var(--crit-tx);} .status.crit i{background:var(--crit);}
 .status.ok{background:var(--ok-bg);color:var(--ok-tx);} .status.ok i{background:var(--ok);}
+.mini-x{width:24px;height:24px;border:none;background:none;color:var(--muted-solid);border-radius:6px;cursor:pointer;font-size:13px;flex:none;}
+.mini-x:hover{background:var(--hover);color:var(--text);}
 
 .tiles{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:11px;}
 .tile{background:var(--surface-2);border:1px solid var(--border-soft);border-radius:8px;padding:10px 11px 6px;overflow:hidden;}
@@ -51,68 +48,96 @@ body{background:var(--surface);color:var(--text);padding:14px;
 .tile-val small{font-size:10px;color:var(--muted-solid);font-weight:600;margin-left:2px;}
 .tile-spark{height:26px;margin:2px -6px -6px;}
 
-.alert{display:flex;align-items:center;gap:10px;background:var(--crit-bg);
-  border:1px solid color-mix(in srgb,var(--crit) 30%,transparent);border-radius:8px;
-  padding:9px 11px;margin-bottom:11px;}
+.alert{display:flex;align-items:flex-start;gap:10px;background:var(--crit-bg);border:1px solid color-mix(in srgb,var(--crit) 30%,transparent);border-radius:8px;padding:10px 11px;margin-bottom:11px;}
 .alert-main{flex:1;min-width:0;}
 .alert-t{font-weight:700;font-size:12.5px;}
 .alert-d{font-size:11px;color:var(--muted-solid);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.kill{flex:none;background:var(--crit);color:#fff;border:none;border-radius:6px;
-  padding:6px 12px;font:inherit;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap;}
+.mini-verdict{display:flex;gap:7px;align-items:flex-start;margin-top:9px;font-size:11.5px;line-height:1.5;color:var(--text-mid);}
+.mini-verdict .vi{flex:none;margin-top:1px;color:var(--info-tx);}
+.mini-verdict .mv-txt b{color:var(--text);font-weight:700;}
+.mini-conf{display:inline-block;margin-left:5px;font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;padding:1px 6px;border-radius:5px;vertical-align:1px;white-space:nowrap;}
+.mini-conf.high{background:var(--ok-bg);color:var(--ok-tx);}
+.mini-conf.medium{background:var(--warn-bg);color:var(--warn-tx);}
+.mini-conf.low{background:var(--crit-bg);color:var(--crit-tx);}
+.mini-alert-actions{display:flex;flex-direction:column;gap:5px;flex:none;}
+.mini-ask{display:inline-flex;align-items:center;justify-content:center;gap:5px;background:var(--surface);border:1px solid var(--border);color:var(--text-mid);border-radius:6px;padding:5px 10px;font:inherit;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;}
+.mini-ask:hover{color:var(--accent);border-color:var(--accent-ring);}
+.kill{background:var(--crit);color:#fff;border:none;border-radius:6px;padding:6px 12px;font:inherit;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap;}
 .kill:hover{filter:brightness(1.08);}
-.clear{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--ok-tx);
-  background:var(--ok-bg);border-radius:8px;padding:10px 12px;margin-bottom:11px;}
+.clear{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--ok-tx);background:var(--ok-bg);border-radius:8px;padding:10px 12px;margin-bottom:11px;}
+
+.mini-confirm{display:flex;align-items:center;gap:10px;background:var(--crit-bg);border:1px solid color-mix(in srgb,var(--crit) 30%,transparent);border-radius:10px;padding:9px 11px;margin-bottom:11px;}
+.mini-confirm .mc-txt{flex:1;font-size:12px;line-height:1.45;} .mini-confirm .mc-txt b{color:var(--text);}
+.mini-confirm .mc-btns{display:flex;gap:6px;flex:none;}
+.mini-confirm button{border:none;border-radius:6px;padding:6px 11px;font:inherit;font-size:11.5px;font-weight:700;cursor:pointer;}
+.mini-confirm .mc-cancel{background:var(--surface);border:1px solid var(--border);color:var(--text);}
+.mini-confirm .mc-end{background:var(--crit);color:#fff;}
+
+.mini-qa{background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:11px;margin-bottom:11px;}
+.mini-qa-head{display:flex;align-items:center;gap:7px;margin-bottom:9px;}
+.mini-qa-title{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;flex:1;min-width:0;color:var(--accent);}
+.mini-qa-title span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text);}
+.mini-qa-x{width:22px;height:22px;border:none;background:none;color:var(--muted-solid);border-radius:5px;cursor:pointer;flex:none;}
+.mini-qa-x:hover{background:var(--hover);color:var(--text);}
+.mini-qa-thread{display:flex;flex-direction:column;gap:10px;}
+.mini-qa-thread:not(:empty){margin-bottom:10px;}
+.mini-qa-q{font-size:11.5px;font-weight:700;color:var(--accent);}
+.mini-qa-a{font-size:12px;color:var(--text-mid);line-height:1.55;margin-top:3px;white-space:pre-wrap;}
+.mini-qa-chips{display:flex;flex-wrap:wrap;gap:6px;}
+.mini-qa-chips button{font-size:11px;font-weight:600;color:var(--text-mid);background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:5px 11px;cursor:pointer;}
+.mini-qa-chips button:hover{border-color:var(--accent-ring);color:var(--accent);}
+.mini-qa-input{display:flex;gap:7px;margin-top:9px;}
+.mini-qa-input input{flex:1;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:7px 11px;font:inherit;font-size:12px;color:var(--text);}
+.mini-qa-input input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);}
+.mini-qa-input button{width:34px;border:none;border-radius:8px;background:var(--accent);color:#fff;display:grid;place-items:center;cursor:pointer;flex:none;font-size:14px;}
+.mini-qa-input button:disabled{opacity:.4;cursor:not-allowed;}
+.mini-qa-escalate{display:inline-block;margin-top:9px;padding:0;border:none;background:none;color:var(--accent);font:inherit;font-size:11.5px;font-weight:700;cursor:pointer;}
+.mini-qa-escalate:hover{text-decoration:underline;}
 
 .section-label{font-size:10px;text-transform:uppercase;letter-spacing:.07em;font-weight:700;color:var(--faint);margin:0 2px 7px;}
 .proc-list{display:flex;flex-direction:column;gap:3px;margin-bottom:13px;}
-.proc{display:flex;align-items:center;gap:9px;padding:5px 6px;border-radius:6px;}
+.proc{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;}
 .proc:hover{background:var(--hover);}
 .proc.dead{opacity:.4;} .proc.dead .proc-name{text-decoration:line-through;}
+.proc-flag{width:6px;height:6px;border-radius:50%;flex:none;margin-left:-2px;}
+.proc-flag.critical{background:var(--crit);} .proc-flag.warn{background:var(--warn);} .proc-flag.none{background:transparent;}
 .proc-glyph{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:10px;flex:none;color:#fff;}
 .proc-name{flex:1;font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.proc-bar{width:60px;height:5px;border-radius:3px;background:var(--track);overflow:hidden;flex:none;}
-.proc-bar>i{display:block;height:100%;border-radius:3px;background:var(--accent);}
-.proc-mem{width:58px;text-align:right;font-family:var(--mono);font-size:11.5px;font-weight:700;flex:none;}
+.proc-bar{width:54px;height:5px;border-radius:3px;background:var(--track);overflow:hidden;flex:none;}
+.proc-bar>i{display:block;height:100%;border-radius:3px;}
+.proc-mem{width:54px;text-align:right;font-family:var(--mono);font-size:11.5px;font-weight:700;flex:none;}
+.proc-acts{display:none;gap:4px;margin-left:auto;flex:none;}
+.proc:hover .proc-acts{display:flex;}
+.proc:hover .proc-bar,.proc:hover .proc-mem{display:none;}
+.proc-btn{width:24px;height:24px;background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--muted-solid);display:grid;place-items:center;cursor:pointer;flex:none;font-size:12px;}
+.proc-btn:hover{background:var(--hover);color:var(--accent);}
+.proc-btn.kill:hover{color:var(--crit-tx);border-color:var(--crit-bg);background:var(--crit-bg);}
 
 .foot{display:flex;gap:8px;}
-.open{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:8px;
-  background:var(--accent);color:#fff;border:none;border-radius:7px;padding:10px;
-  font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;}
+.open{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--accent);color:#fff;border:none;border-radius:7px;padding:10px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;}
 .open:hover{background:var(--accent-strong);}
-.icon-btn{width:40px;border-radius:7px;border:1px solid var(--border);background:var(--surface-2);
-  color:var(--text-mid);display:grid;place-items:center;cursor:pointer;font-size:15px;}
+.icon-btn{width:40px;border-radius:7px;border:1px solid var(--border);background:var(--surface-2);color:var(--text-mid);display:grid;place-items:center;cursor:pointer;font-size:15px;}
 .icon-btn:hover{background:var(--hover);color:var(--text);}
-.spark-line{fill:none;stroke-width:2;vector-effect:non-scaling-stroke;}
-.spark-fill{opacity:.14;}
-.mini-x{width:24px;height:24px;border:none;background:none;color:var(--muted-solid);
-  border-radius:6px;cursor:pointer;font-size:13px;flex:none;}
-.mini-x:hover{background:var(--hover);color:var(--text);}
+.spark-line{fill:none;stroke-width:2;vector-effect:non-scaling-stroke;} .spark-fill{opacity:.14;}
 </style>
 </head>
 <body>
   <div class="head">
-    <div class="brand">
-      <div class="mark">🛡</div>
-      <div><div class="title">Agentinel</div><div class="sub">resource sentinel</div></div>
-    </div>
+    <div class="brand"><div class="mark">🛡</div>
+      <div><div class="title">Agentinel</div><div class="sub">resource sentinel</div></div></div>
     <span class="status ok" id="status"><i></i><span id="statusTxt">All clear</span></span>
     <button class="mini-x" id="closeBtn" title="Hide (still in tray)">✕</button>
   </div>
 
   <div class="tiles">
-    <div class="tile">
-      <div class="tile-top"><span class="tile-label">Memory</span><span class="tile-pct" id="memPct">—</span></div>
-      <div class="tile-val" id="memVal">—<small id="memTot"></small></div>
-      <svg class="tile-spark" id="memSpark" viewBox="0 0 100 26" preserveAspectRatio="none"></svg>
-    </div>
-    <div class="tile">
-      <div class="tile-top"><span class="tile-label">CPU</span><span class="tile-pct" id="cpuPct">—</span></div>
-      <div class="tile-val" id="cpuVal">—<small>%</small></div>
-      <svg class="tile-spark" id="cpuSpark" viewBox="0 0 100 26" preserveAspectRatio="none"></svg>
-    </div>
+    <div class="tile"><div class="tile-top"><span class="tile-label">Memory</span><span class="tile-pct" id="memPct">—</span></div>
+      <div class="tile-val" id="memVal">—</div><svg class="tile-spark" id="memSpark" viewBox="0 0 100 26" preserveAspectRatio="none"></svg></div>
+    <div class="tile"><div class="tile-top"><span class="tile-label">CPU</span><span class="tile-pct" id="cpuPct">—</span></div>
+      <div class="tile-val" id="cpuVal">—</div><svg class="tile-spark" id="cpuSpark" viewBox="0 0 100 26" preserveAspectRatio="none"></svg></div>
   </div>
 
   <div id="alertSlot"></div>
+  <div id="qaSlot"></div>
 
   <div class="section-label">Top memory</div>
   <div class="proc-list" id="procList"></div>
@@ -123,79 +148,164 @@ body{background:var(--surface);color:var(--text);padding:14px;
   </div>
 
 <script>
-const $ = (id) => document.getElementById(id);
-const CAT_COLOR = { "claude-code":"#d98a3a","termhive":"#3f7bf6","codex":"#1fb877",
-  "gemini-cli":"#a06bf0","opencode":"#e0962f","mcp-server":"#3f7bf6","dev-server":"#ef4d63",
-  "node-other":"#6b7488","python-agent":"#1fb877","ollama":"#a06bf0","claude-desktop":"#d98a3a","other":"#6b7488" };
-const memHist = [], cpuHist = [];
+const $=(id)=>document.getElementById(id);
+const CAT_COLOR={"claude-code":"#d98a3a","termhive":"#3f7bf6","codex":"#1fb877","gemini-cli":"#a06bf0",
+ "opencode":"#e0962f","mcp-server":"#3f7bf6","dev-server":"#ef4d63","node-other":"#6b7488",
+ "python-agent":"#1fb877","ollama":"#a06bf0","claude-desktop":"#d98a3a","other":"#6b7488"};
+const memHist=[],cpuHist=[];
+let lastData=null, qaPid=null, confirmData=null;
+const verdictCache={};   // pid -> {state, verdict, confidence}
+const procName={};       // pid -> short name for confirm/qa
 
 async function api(){
-  if (window.pywebview && window.pywebview.api) return window.pywebview.api;
-  await new Promise(r => window.addEventListener("pywebviewready", r, {once:true}));
+  if(window.pywebview&&window.pywebview.api) return window.pywebview.api;
+  await new Promise(r=>window.addEventListener("pywebviewready",r,{once:true}));
   return window.pywebview.api;
 }
-function spark(el, hist, color){
-  if(hist.length<2){ el.innerHTML=""; return; }
-  const max=Math.max(...hist,1), n=hist.length;
+function esc(s){return (s??"").toString().replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+function fmtMem(mb){return mb>=1024?(mb/1024).toFixed(1)+"GB":Math.round(mb)+"MB";}
+function spark(el,hist,color){
+  if(hist.length<2){el.innerHTML="";return;}
+  const max=Math.max(...hist,1),n=hist.length;
   const pts=hist.map((v,i)=>`${(i/(n-1))*100},${26-(v/max)*24-1}`).join(" ");
-  el.innerHTML=`<polygon class="spark-fill" fill="${color}" points="0,26 ${pts} 100,26"/>`+
-    `<polyline class="spark-line" stroke="${color}" points="${pts}"/>`;
+  el.innerHTML=`<polygon class="spark-fill" fill="${color}" points="0,26 ${pts} 100,26"/><polyline class="spark-line" stroke="${color}" points="${pts}"/>`;
 }
+
 async function tick(){
-  const a = await api();
-  let d; try { d = await a.mini_snapshot(); } catch(e){ return; }
-  if(!d) return;
+  const a=await api(); let d; try{d=await a.mini_snapshot();}catch(e){return;}
+  if(!d)return; lastData=d;
   const s=d.system;
   $("memPct").textContent=s.ram_pct+"%";
   $("memVal").innerHTML=`${s.ram_used_gb}<small> / ${s.ram_total_gb} GB</small>`;
   $("cpuPct").textContent=Math.round(s.cpu_pct)+"%";
   $("cpuVal").innerHTML=`${Math.round(s.cpu_pct)}<small>%</small>`;
-  memHist.push(s.ram_pct); cpuHist.push(s.cpu_pct);
-  if(memHist.length>40){memHist.shift();cpuHist.shift();}
-  spark($("memSpark"),memHist, s.ram_pct>=85?"#ef4d63":"#3f7bf6");
-  spark($("cpuSpark"),cpuHist,"#1fb877");
-
+  memHist.push(s.ram_pct);cpuHist.push(s.cpu_pct); if(memHist.length>40){memHist.shift();cpuHist.shift();}
+  spark($("memSpark"),memHist,s.ram_pct>=85?"#ef4d63":"#3f7bf6"); spark($("cpuSpark"),cpuHist,"#1fb877");
   const st=$("status");
-  if(d.issues>0){ st.className="status crit"; $("statusTxt").textContent=d.issues+(d.issues>1?" issues":" issue"); }
-  else { st.className="status ok"; $("statusTxt").textContent="All clear"; }
+  if(d.issues>0){st.className="status crit";$("statusTxt").textContent=d.issues+(d.issues>1?" issues":" issue");}
+  else{st.className="status ok";$("statusTxt").textContent="All clear";}
+  for(const p of d.procs) procName[p.pid]=p.label;
+  renderAlert(); renderProcs();
+}
 
+function renderAlert(){
   const slot=$("alertSlot");
-  if(d.alert){
-    slot.innerHTML=`<div class="alert">
-      <div class="alert-main"><div class="alert-t">${esc(d.alert.title)}</div>
-      <div class="alert-d">${esc(d.alert.detail)}</div></div>
-      ${d.alert.pid?`<button class="kill" data-kill="${d.alert.pid}">Kill</button>`:""}</div>`;
-  } else {
-    slot.innerHTML=`<div class="clear">✓ No anomalies — all sessions healthy</div>`;
+  if(confirmData){
+    slot.innerHTML=`<div class="mini-confirm"><div class="mc-txt">End <b>${esc(confirmData.name)}</b>${confirmData.mem?` · frees <b>${esc(confirmData.mem)}</b>`:""}?</div>
+      <div class="mc-btns"><button class="mc-cancel" id="cfCancel">Cancel</button><button class="mc-end" id="cfEnd">End</button></div></div>`;
+    $("cfCancel").onclick=()=>{confirmData=null;renderAlert();};
+    $("cfEnd").onclick=async()=>{const a=await api();await a.kill(confirmData.pid);confirmData=null;tick();};
+    return;
   }
+  const al=lastData&&lastData.alert;
+  if(!al){ slot.innerHTML=`<div class="clear">✓ No anomalies — all sessions healthy</div>`; return; }
+  const v=al.pid?verdictLine(al.pid):"";
+  slot.innerHTML=`<div class="alert"><div class="alert-main">
+      <div class="alert-t">${esc(al.title)}</div>
+      <div class="alert-d">${esc(al.detail)}</div>
+      ${v}
+    </div>
+    <div class="mini-alert-actions">
+      ${al.pid?`<button class="mini-ask" data-ask="${al.pid}">✦ Ask</button>`:""}
+      ${al.pid?`<button class="kill" data-end="${al.pid}">Kill</button>`:""}
+    </div></div>`;
+  if(al.pid) loadVerdict(al.pid);
+}
 
+function verdictLine(pid){
+  const v=verdictCache[pid];
+  if(!v||v.state==="running") return `<div class="mini-verdict"><span class="vi">✦</span><span class="mv-txt"><b>AI:</b> analyzing…</span></div>`;
+  if(v.state==="error") return "";
+  return `<div class="mini-verdict"><span class="vi">✦</span><span class="mv-txt"><b>AI:</b> ${esc(v.verdict)}<span class="mini-conf ${v.confidence}">${v.confidence} confidence</span></span></div>`;
+}
+async function loadVerdict(pid){
+  const c=verdictCache[pid];
+  if(c&&(c.state==="done"||c.state==="error")) return;
+  const a=await api(); const r=await a.verdict_get(pid);
+  verdictCache[pid]=r.state==="done"?{state:"done",verdict:r.verdict,confidence:r.confidence}
+    :r.state==="error"?{state:"error"}:{state:"running"};
+  if(r.state==="running"){ setTimeout(()=>{loadVerdict(pid);}, 1500); }
+  renderAlert();
+}
+
+function renderProcs(){
   const pl=$("procList"); pl.innerHTML="";
-  for(const p of d.procs){
+  const maxMem=lastData.procs[0]?.mem_mb||1;
+  for(const p of lastData.procs){
     const color=CAT_COLOR[p.category]||"#6b7488";
-    const pctw=Math.min(100,(p.mem_mb/ (d.procs[0]?.mem_mb||p.mem_mb))*100);
+    const w=Math.min(100,(p.mem_mb/maxMem)*100);
+    const flag=p.flag?`<span class="proc-flag ${p.flag}"></span>`:`<span class="proc-flag none"></span>`;
     const row=document.createElement("div"); row.className="proc";
-    row.innerHTML=`<span class="proc-glyph" style="background:${color}">${(p.category[0]||"?").toUpperCase()}</span>
+    row.innerHTML=`${flag}<span class="proc-glyph" style="background:${color}">${(p.category[0]||"?").toUpperCase()}</span>
       <span class="proc-name" title="${esc(p.label)}">${esc(p.label)}</span>
-      <span class="proc-bar"><i style="width:${pctw}%;background:${color}"></i></span>
-      <span class="proc-mem">${fmtMem(p.mem_mb)}</span>`;
+      <span class="proc-bar"><i style="width:${w}%;background:${color}"></i></span>
+      <span class="proc-mem">${fmtMem(p.mem_mb)}</span>
+      <span class="proc-acts">
+        <button class="proc-btn" data-ask="${p.pid}" title="Ask AI">✦</button>
+        <button class="proc-btn kill" data-end="${p.pid}" title="End">⏻</button>
+      </span>`;
     pl.appendChild(row);
   }
 }
-function fmtMem(mb){ return mb>=1024 ? (mb/1024).toFixed(1)+"GB" : Math.round(mb)+"MB"; }
-function esc(s){ return (s??"").toString().replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
 
-document.addEventListener("click", async (e)=>{
-  const k=e.target.getAttribute&&e.target.getAttribute("data-kill");
-  if(k){ const a=await api(); await a.kill(Number(k)); tick(); }
-});
-$("openBtn").addEventListener("click", async ()=>{ const a=await api(); a.open_dashboard(); });
-$("closeBtn").addEventListener("click", async ()=>{ const a=await api(); if(a.hide_panel) a.hide_panel(); });
-$("themeBtn").addEventListener("click", ()=>{
-  const cur=document.documentElement.getAttribute("data-theme");
-  document.documentElement.setAttribute("data-theme", cur==="dark"?"light":"dark");
-});
+function renderQA(){
+  const slot=$("qaSlot");
+  if(qaPid==null){ slot.innerHTML=""; return; }
+  const name=procName[qaPid]||("PID "+qaPid);
+  const a=window.__qa||{state:"idle",thread:[]};
+  const threadHtml=a.thread.map(m=>`<div><div class="mini-qa-q">${esc(m.q)}</div>
+     <div class="mini-qa-a">${m.a?esc(m.a):'<span style="opacity:.6">thinking…</span>'}</div></div>`).join("");
+  const flagged=lastData.procs.find(p=>p.pid===qaPid)?.flag;
+  const chips=a.thread.length===0?`<div class="mini-qa-chips">
+     <button data-chip="Is it safe to end?">Is it safe to end?</button>
+     <button data-chip="Will I lose work?">Will I lose work?</button>
+     <button data-chip="${flagged?'Why is it flagged?':'Should I end it?'}">${flagged?'Why is it flagged?':'Should I end it?'}</button></div>`:"";
+  slot.innerHTML=`<div class="mini-qa">
+    <div class="mini-qa-head"><span class="mini-qa-title">✦ <span>Ask about ${esc(name)}</span></span>
+      <button class="mini-qa-x" id="qaX">✕</button></div>
+    <div class="mini-qa-thread">${threadHtml}</div>
+    ${chips}
+    <div class="mini-qa-input"><input id="qaInput" placeholder="Ask anything about ${esc(name)}…" autofocus />
+      <button id="qaSend">➤</button></div>
+    <button class="mini-qa-escalate" id="qaOpen">Open full chat →</button></div>`;
+  $("qaX").onclick=()=>{qaPid=null;window.__qa=null;renderQA();};
+  $("qaOpen").onclick=async()=>{const api2=await api();api2.open_dashboard();};
+  $("qaSend").onclick=qaSend;
+  $("qaInput").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();qaSend();}});
+  slot.querySelectorAll("[data-chip]").forEach(b=>b.onclick=()=>{ $("qaInput").value=b.getAttribute("data-chip"); qaSend(); });
+  const inp=$("qaInput"); if(inp&&document.activeElement!==inp&&a.thread.length===0) inp.focus();
+}
+async function qaSend(){
+  const inp=$("qaInput"); const q=(inp.value||"").trim(); if(!q)return;
+  inp.value="";
+  const a=await api(); await a.ask_send(qaPid,q);
+  pollQA();
+}
+let qaPoll=null;
+function pollQA(){
+  if(qaPoll)clearInterval(qaPoll);
+  qaPoll=setInterval(async()=>{
+    if(qaPid==null){clearInterval(qaPoll);return;}
+    const a=await api(); window.__qa=await a.ask_get(qaPid); renderQA();
+    if(window.__qa.state!=="running"){clearInterval(qaPoll);qaPoll=null;}
+  },1200);
+}
+async function openQA(pid){
+  qaPid=pid; const a=await api(); window.__qa=await a.ask_get(pid); renderQA();
+  if(window.__qa.state==="running") pollQA();
+}
 
-(async ()=>{ await tick(); setInterval(tick, 2500); })();
+document.addEventListener("click",async(e)=>{
+  const ask=e.target.getAttribute&&e.target.getAttribute("data-ask");
+  const end=e.target.getAttribute&&e.target.getAttribute("data-end");
+  if(ask){ openQA(Number(ask)); return; }
+  if(end){ const pid=Number(end); confirmData={pid,name:(procName[pid]||"PID "+pid),mem:null}; renderAlert(); return; }
+});
+$("openBtn").onclick=async()=>{const a=await api();a.open_dashboard();};
+$("closeBtn").onclick=async()=>{const a=await api();if(a.hide_panel)a.hide_panel();};
+$("themeBtn").onclick=()=>{const c=document.documentElement.getAttribute("data-theme");document.documentElement.setAttribute("data-theme",c==="dark"?"light":"dark");};
+
+(async()=>{ await tick(); setInterval(tick,2500); })();
 </script>
 </body>
 </html>
