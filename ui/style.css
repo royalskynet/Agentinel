@@ -184,6 +184,10 @@ main { flex: 1; overflow: auto; padding: 16px 18px 60px; }
   padding: 9px 14px;
 }
 .table-head { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
+.table-head .sortable { cursor: pointer; user-select: none; }
+.table-head .sortable:hover { color: var(--text); }
+.table-head .sortable.active { color: var(--accent); }
+.sort-ind { font-size: 9px; }
 .proc-row { border-bottom: 1px solid #20262f; }
 .proc-row:hover { background: #12171e; }
 .proc-row:last-child { border-bottom: none; }

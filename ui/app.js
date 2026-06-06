@@ -104,10 +104,55 @@ function render(d) {
   }
 
   // ---- process list ----
+  lastProcs = d.processes || [];
+  renderProcs();
+}
+
+// ---- sortable process table ----
+let lastProcs = [];
+let sortKey = "mem_mb", sortDir = "desc";
+const NUMERIC_COLS = new Set(["mem_mb", "cpu", "age_hr"]);
+
+function applySort(procs) {
+  const dir = sortDir === "asc" ? 1 : -1;
+  return procs.slice().sort((a, b) => {
+    let va = a[sortKey], vb = b[sortKey];
+    if (NUMERIC_COLS.has(sortKey)) return ((va || 0) - (vb || 0)) * dir;
+    va = (va || "").toString().toLowerCase();
+    vb = (vb || "").toString().toLowerCase();
+    return va < vb ? -dir : va > vb ? dir : 0;
+  });
+}
+
+function renderProcs() {
   const pl = $("procList");
   pl.innerHTML = "";
-  for (const p of d.processes) pl.appendChild(procRow(p));
+  for (const p of applySort(lastProcs)) pl.appendChild(procRow(p));
 }
+
+function updateSortInd() {
+  document.querySelectorAll(".table-head .sortable").forEach((el) => {
+    const ind = el.querySelector(".sort-ind");
+    if (el.dataset.sort === sortKey) {
+      el.classList.add("active");
+      ind.textContent = sortDir === "asc" ? " ▲" : " ▼";
+    } else {
+      el.classList.remove("active");
+      ind.textContent = "";
+    }
+  });
+}
+
+document.querySelectorAll(".table-head .sortable").forEach((el) => {
+  el.addEventListener("click", () => {
+    const k = el.dataset.sort;
+    if (sortKey === k) sortDir = sortDir === "asc" ? "desc" : "asc";
+    else { sortKey = k; sortDir = NUMERIC_COLS.has(k) ? "desc" : "asc"; }
+    updateSortInd();
+    renderProcs();
+  });
+});
+updateSortInd();
 
 function findingEl(f) {
   const el = document.createElement("div");

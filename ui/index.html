@@ -54,8 +54,12 @@
       <section id="findings" class="findings"></section>
       <section class="table-wrap">
         <div class="table-head">
-          <span>程序</span><span>分類</span><span>記憶體</span><span>CPU</span>
-          <span>存活</span><span>父程序 / Port</span><span>動作</span>
+          <span class="sortable" data-sort="label">程序<span class="sort-ind"></span></span>
+          <span class="sortable" data-sort="category">分類<span class="sort-ind"></span></span>
+          <span class="sortable" data-sort="mem_mb">記憶體<span class="sort-ind"></span></span>
+          <span class="sortable" data-sort="cpu">CPU<span class="sort-ind"></span></span>
+          <span class="sortable" data-sort="age_hr">存活<span class="sort-ind"></span></span>
+          <span>父程序 / Port</span><span>動作</span>
         </div>
         <div id="procList" class="proc-list"></div>
       </section>
