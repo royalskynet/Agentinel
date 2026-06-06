@@ -67,6 +67,14 @@ body{background:var(--surface);color:var(--text);padding:14px;border:1px solid v
 .alert-nav{display:flex;align-items:center;justify-content:center;gap:4px;font-size:10px;font-weight:700;color:var(--muted-solid);font-family:var(--mono);margin-bottom:1px;}
 .anav{width:20px;height:20px;border:1px solid var(--border);background:var(--surface);color:var(--text-mid);border-radius:5px;cursor:pointer;font-size:13px;line-height:1;display:grid;place-items:center;padding:0;}
 .anav:hover{color:var(--accent);border-color:var(--accent-ring);}
+.alert-collapsed{display:flex;align-items:center;gap:8px;background:var(--crit-bg);border:1px solid color-mix(in srgb,var(--crit) 30%,transparent);border-radius:8px;padding:9px 11px;margin-bottom:11px;cursor:pointer;}
+.alert-collapsed.warn{background:var(--warn-bg);border-color:color-mix(in srgb,var(--warn) 30%,transparent);}
+.alert-collapsed.info{background:var(--surface-2);border-color:var(--border);}
+.alert-collapsed .ac-dot{width:8px;height:8px;border-radius:50%;background:var(--crit);flex:none;}
+.alert-collapsed.warn .ac-dot{background:var(--warn);} .alert-collapsed.info .ac-dot{background:#3f7bf6;}
+.alert-collapsed .ac-txt{flex:1;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.alert-collapsed .ac-chev{color:var(--muted-solid);display:grid;place-items:center;flex:none;}
+.tip{position:fixed;display:none;z-index:1000;max-width:320px;background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:11.5px;line-height:1.55;color:var(--text);box-shadow:0 8px 24px rgba(0,0,0,.4);pointer-events:none;white-space:normal;}
 .mini-ask{display:inline-flex;align-items:center;justify-content:center;gap:5px;background:var(--surface);border:1px solid var(--border);color:var(--text-mid);border-radius:6px;padding:5px 10px;font:inherit;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;}
 .mini-ask:hover{color:var(--accent);border-color:var(--accent-ring);}
 .kill{background:var(--crit);color:#fff;border:none;border-radius:6px;padding:6px 12px;font:inherit;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap;}
@@ -233,41 +241,54 @@ function renderAlert(){
   }
   if(alertIdx>=alerts.length) alertIdx=0;
   const al=alerts[alertIdx];
+
+  // collapsed → whole alert shrinks to a single clickable bar
+  if(alertCollapsed){
+    slot.innerHTML=`<div class="alert-collapsed ${al.severity}" data-expand title="Expand">
+        <span class="ac-dot"></span>
+        <span class="ac-txt">${alerts.length} issue${alerts.length>1?'s':''} · ${esc(al.title)}</span>
+        <span class="ac-chev">${ic('chevDown',14)}</span></div>`;
+    slot.querySelector("[data-expand]").onclick=()=>{ alertCollapsed=false; renderAlert(); };
+    return;
+  }
+
   const verdict = al.verdict
     ? `<div class="mini-verdict"><span class="vi">${ic('sparkles',13)}</span><span class="mv-txt"><b>AI:</b> ${esc(al.verdict)}${al.confidence?`<span class="mini-conf ${al.confidence}">${al.confidence} confidence</span>`:""}</span></div>`
     : "";
   const nav = alerts.length>1
     ? `<div class="alert-nav"><button class="anav" data-nav="-1">‹</button><span>${alertIdx+1} / ${alerts.length}</span><button class="anav" data-nav="1">›</button></div>`
     : "";
-  const body = alertCollapsed ? "" :
-    `<div class="alert-d" title="${esc(al.detail)}">${esc(al.detail)}</div>${verdict}`;
   slot.innerHTML=`<div class="alert"><div class="alert-main">
       <div class="alert-head">
         <div class="alert-t">${esc(al.title)}</div>
-        <button class="alert-collapse" data-collapse title="${alertCollapsed?'Expand':'Collapse'}">${ic(alertCollapsed?'chevDown':'chevUp',14)}</button>
+        <button class="alert-collapse" data-collapse title="Collapse">${ic('chevUp',14)}</button>
       </div>
-      ${body}
+      <div class="alert-d" data-tip="${esc(al.detail)}">${esc(al.detail)}</div>
+      ${verdict}
     </div>
     <div class="mini-alert-actions">
       ${nav}
       ${al.pid?`<button class="mini-ask" data-ask="${al.pid}">${ic('sparkles',12)} Ask</button>`:""}
       ${al.pid?`<button class="kill" data-end="${al.pid}">End task</button>`:""}
     </div></div>`;
-  const cb=slot.querySelector("[data-collapse]");
-  if(cb) cb.onclick=()=>{ alertCollapsed=!alertCollapsed; renderAlert(); };
+  slot.querySelector("[data-collapse]").onclick=()=>{ alertCollapsed=true; renderAlert(); };
   slot.querySelectorAll("[data-nav]").forEach(b=>b.onclick=()=>{
-    const n=alerts.length; alertIdx=((alertIdx+Number(b.dataset.nav))%n+n)%n; renderAlert(); startAutoRotate();
+    const n=alerts.length; alertIdx=((alertIdx+Number(b.dataset.nav))%n+n)%n; renderAlert();
   });
 }
 
-let autoRotate=null;
-function startAutoRotate(){
-  if(autoRotate) clearInterval(autoRotate);
-  autoRotate=setInterval(()=>{
-    const alerts=(lastData&&lastData.alerts)||[];
-    if(alerts.length>1 && qaPid==null && !confirmData){ alertIdx=(alertIdx+1)%alerts.length; renderAlert(); }
-  }, 7000);
-}
+// fast custom tooltip (native title is too slow) for [data-tip] elements
+const _tip=document.createElement("div"); _tip.className="tip"; document.body.appendChild(_tip);
+document.addEventListener("mouseover",e=>{
+  const t=e.target.closest&&e.target.closest("[data-tip]"); if(!t) return;
+  const txt=t.getAttribute("data-tip"); if(!txt) return;
+  _tip.textContent=txt; _tip.style.display="block";
+  const r=t.getBoundingClientRect();
+  let left=Math.max(8, Math.min(r.left, window.innerWidth-_tip.offsetWidth-8));
+  let top=r.top-_tip.offsetHeight-8; if(top<8) top=r.bottom+8;
+  _tip.style.left=left+"px"; _tip.style.top=top+"px";
+});
+document.addEventListener("mouseout",e=>{ if(e.target.closest&&e.target.closest("[data-tip]")) _tip.style.display="none"; });
 
 function renderProcs(){
   const pl=$("procList"); pl.innerHTML="";
@@ -354,7 +375,6 @@ $("closeBtn").onclick=async()=>{const a=await api();if(a.hide_panel)a.hide_panel
 $("themeBtn").onclick=()=>{const c=document.documentElement.getAttribute("data-theme");document.documentElement.setAttribute("data-theme",c==="dark"?"light":"dark");setThemeIcon();};
 
 setChrome();
-startAutoRotate();
 (async()=>{ await tick(); setInterval(tick,2500); })();
 </script>
 </body>
