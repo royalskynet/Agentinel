@@ -33,7 +33,8 @@ body{background:var(--surface);color:var(--text);padding:14px;border:1px solid v
 
 .head{display:flex;align-items:center;gap:10px;margin-bottom:13px;}
 .brand{display:flex;align-items:center;gap:9px;flex:1;min-width:0;}
-.mark{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;background:linear-gradient(150deg,var(--accent),var(--accent-strong));flex:none;color:#fff;font-size:15px;}
+.mark{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;flex:none;color:#fff;font-size:15px;}
+.mark img{width:28px;height:28px;border-radius:7px;display:block;}
 .title{font-weight:800;font-size:14px;letter-spacing:-.01em;}
 .sub{font-size:11px;color:var(--muted-solid);}
 .status{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;padding:3px 9px;border-radius:6px;white-space:nowrap;}
@@ -156,7 +157,7 @@ body{background:var(--surface);color:var(--text);padding:14px;border:1px solid v
 <body>
   <div class="head">
     <div class="brand"><div class="mark" id="mark"></div>
-      <div><div class="title">Agentinel</div><div class="sub">resource sentinel</div></div></div>
+      <div><div class="title">Agentinel</div><div class="sub" id="subTxt">resource sentinel</div></div></div>
     <span class="status ok" id="status"><i></i><span id="statusTxt">All clear</span></span>
     <button class="mini-x" id="closeBtn" title="Hide (still in tray)"></button>
   </div>
@@ -169,20 +170,21 @@ body{background:var(--surface);color:var(--text);padding:14px;border:1px solid v
   </div>
 
   <div class="ai-bar">
-    <span class="ai-bar-l">AI findings</span>
-    <label class="auto-tog">auto
+    <span class="ai-bar-l" id="aiBarL">AI findings</span>
+    <label class="auto-tog"><span id="autoLbl">auto</span>
       <span class="switch"><input type="checkbox" id="autoChk" /><span class="sw-track"></span></span>
     </label>
-    <button class="ai-refresh" id="reBtn" title="Re-analyze now"></button>
+    <button class="ai-refresh" id="reBtn"></button>
   </div>
   <div id="alertSlot"></div>
   <div id="qaSlot"></div>
 
-  <div class="section-label">Top agents</div>
+  <div class="section-label" id="topAgentsLbl">Top agents</div>
   <div class="proc-list" id="procList"></div>
 
   <div class="foot">
     <button class="open" id="openBtn"></button>
+    <button class="icon-btn" id="langBtn" title="Language"></button>
     <button class="icon-btn" id="themeBtn" title="Toggle theme"></button>
   </div>
 
@@ -194,6 +196,43 @@ const CAT_COLOR={"claude-code":"#d98a3a","termhive":"#3f7bf6","codex":"#1fb877",
 const memHist=[],cpuHist=[];
 let lastData=null, qaPid=null, confirmData=null, alertIdx=0, alertCollapsed=false;
 const procName={};       // pid -> short name for confirm/qa
+
+/* ---- i18n (shared language with the dashboard via the backend) ---- */
+const LANGS=["en","zh-TW","zh-CN"];
+const LANG_CODE={en:"EN","zh-TW":"繁","zh-CN":"简"};
+const I18N={
+ en:{sub:"resource sentinel",allClear:"All clear",issues:"{n} issues",memory:"Memory",
+  aiFindings:"AI findings",auto:"auto",analyzing:"AI is analyzing your agents…",
+  noAnoms:"✓ No anomalies — all sessions healthy",aiPrefix:"AI:",confidence:"{c} confidence",
+  conf_high:"high",conf_medium:"medium",conf_low:"low",ask:"Ask",endTask:"End task",
+  endConfirm:"End {name}{mem}?",freesPart:" · frees {mem}",cancel:"Cancel",end:"End",
+  topAgents:"Top agents",openDash:"Open full dashboard",askAbout:"Ask about {name}",
+  askPh:"Ask anything about {name}…",openChat:"Open full chat →",thinking:"thinking…",
+  chipSafe:"Is it safe to end?",chipLose:"Will I lose work?",chipFlag:"Why is it flagged?",chipEnd:"Should I end it?",
+  tHide:"Hide (still in tray)",tReassess:"Re-analyze now",tTheme:"Toggle theme",tAskAI:"Ask AI",tEnd:"End task",tLang:"Language"},
+ "zh-TW":{sub:"資源哨兵",allClear:"一切正常",issues:"{n} 個問題",memory:"記憶體",
+  aiFindings:"AI 偵測",auto:"自動",analyzing:"AI 正在分析你的 agents…",
+  noAnoms:"✓ 沒有異常 — 所有 session 健康",aiPrefix:"AI:",confidence:"{c}信心",
+  conf_high:"高",conf_medium:"中",conf_low:"低",ask:"問",endTask:"結束",
+  endConfirm:"結束 {name}{mem}?",freesPart:" · 釋放 {mem}",cancel:"取消",end:"結束",
+  topAgents:"主要 agents",openDash:"開啟完整儀表板",askAbout:"詢問 {name}",
+  askPh:"問任何關於 {name} 的問題…",openChat:"開啟完整對話 →",thinking:"思考中…",
+  chipSafe:"可以安全結束嗎?",chipLose:"會遺失工作嗎?",chipFlag:"為什麼被標記?",chipEnd:"該結束它嗎?",
+  tHide:"隱藏(仍在工作列)",tReassess:"立即重新分析",tTheme:"切換主題",tAskAI:"問 AI",tEnd:"結束",tLang:"語言"},
+ "zh-CN":{sub:"资源哨兵",allClear:"一切正常",issues:"{n} 个问题",memory:"内存",
+  aiFindings:"AI 检测",auto:"自动",analyzing:"AI 正在分析你的 agents…",
+  noAnoms:"✓ 没有异常 — 所有 session 健康",aiPrefix:"AI:",confidence:"{c}置信度",
+  conf_high:"高",conf_medium:"中",conf_low:"低",ask:"问",endTask:"结束",
+  endConfirm:"结束 {name}{mem}?",freesPart:" · 释放 {mem}",cancel:"取消",end:"结束",
+  topAgents:"主要 agents",openDash:"打开完整仪表板",askAbout:"询问 {name}",
+  askPh:"问任何关于 {name} 的问题…",openChat:"打开完整对话 →",thinking:"思考中…",
+  chipSafe:"可以安全结束吗?",chipLose:"会丢失工作吗?",chipFlag:"为什么被标记?",chipEnd:"该结束它吗?",
+  tHide:"隐藏(仍在托盘)",tReassess:"立即重新分析",tTheme:"切换主题",tAskAI:"问 AI",tEnd:"结束",tLang:"语言"},
+};
+let LANG=localStorage.getItem("agt-lang")||"en";
+function t(k,v){let s=(I18N[LANG]&&I18N[LANG][k])!==undefined?I18N[LANG][k]:I18N.en[k];if(s===undefined)s=k;if(v)for(const x in v)s=s.split("{"+x+"}").join(v[x]);return s;}
+const confLevel=(c)=>t("conf_"+c)||c;
+const issuesLabel=(n)=>LANG==="en"?(n+" issue"+(n>1?"s":"")):t("issues",{n});
 
 async function api(){
   if(window.pywebview&&window.pywebview.api) return window.pywebview.api;
@@ -243,8 +282,8 @@ async function tick(){
   memHist.push(s.ram_pct);cpuHist.push(s.cpu_pct); if(memHist.length>40){memHist.shift();cpuHist.shift();}
   spark($("memSpark"),memHist,s.ram_pct>=85?"#ef4d63":"#3f7bf6"); spark($("cpuSpark"),cpuHist,"#1fb877");
   const st=$("status");
-  if(d.issues>0){st.className="status crit";$("statusTxt").textContent=d.issues+(d.issues>1?" issues":" issue");}
-  else{st.className="status ok";$("statusTxt").textContent="All clear";}
+  if(d.issues>0){st.className="status crit";$("statusTxt").textContent=issuesLabel(d.issues);}
+  else{st.className="status ok";$("statusTxt").textContent=t("allClear");}
   for(const p of d.procs) procName[p.pid]=p.label;
   renderAlert(); renderProcs();
 }
@@ -252,16 +291,17 @@ async function tick(){
 function renderAlert(){
   const slot=$("alertSlot");
   if(confirmData){
-    slot.innerHTML=`<div class="mini-confirm"><div class="mc-txt">End <b>${esc(confirmData.name)}</b>${confirmData.mem?` · frees <b>${esc(confirmData.mem)}</b>`:""}?</div>
-      <div class="mc-btns"><button class="mc-cancel" id="cfCancel">Cancel</button><button class="mc-end" id="cfEnd">End</button></div></div>`;
+    const memPart=confirmData.mem?t("freesPart",{mem:`<b>${esc(confirmData.mem)}</b>`}):"";
+    slot.innerHTML=`<div class="mini-confirm"><div class="mc-txt">${t("endConfirm",{name:`<b>${esc(confirmData.name)}</b>`,mem:memPart})}</div>
+      <div class="mc-btns"><button class="mc-cancel" id="cfCancel">${t("cancel")}</button><button class="mc-end" id="cfEnd">${t("end")}</button></div></div>`;
     $("cfCancel").onclick=()=>{confirmData=null;renderAlert();};
     $("cfEnd").onclick=async()=>{const a=await api();await a.kill(confirmData.pid);confirmData=null;tick();};
     return;
   }
   const alerts=(lastData&&lastData.alerts)||[];
   if(!alerts.length){
-    if(lastData&&lastData.assessing) slot.innerHTML=`<div class="clear" style="color:var(--muted-solid);background:var(--surface-2)">${ic('sparkles',14)} AI is analyzing your agents…</div>`;
-    else slot.innerHTML=`<div class="clear">✓ No anomalies — all sessions healthy</div>`;
+    if(lastData&&lastData.assessing) slot.innerHTML=`<div class="clear" style="color:var(--muted-solid);background:var(--surface-2)">${ic('sparkles',14)} ${t("analyzing")}</div>`;
+    else slot.innerHTML=`<div class="clear">${t("noAnoms")}</div>`;
     return;
   }
   if(alertIdx>=alerts.length) alertIdx=0;
@@ -271,14 +311,14 @@ function renderAlert(){
   if(alertCollapsed){
     slot.innerHTML=`<div class="alert-collapsed ${al.severity}" data-expand title="Expand">
         <span class="ac-dot"></span>
-        <span class="ac-txt">${alerts.length} issue${alerts.length>1?'s':''} · ${esc(al.title)}</span>
+        <span class="ac-txt">${issuesLabel(alerts.length)} · ${esc(al.title)}</span>
         <span class="ac-chev">${ic('chevDown',14)}</span></div>`;
     slot.querySelector("[data-expand]").onclick=()=>{ alertCollapsed=false; renderAlert(); };
     return;
   }
 
   const verdict = al.verdict
-    ? `<div class="mini-verdict"><span class="vi">${ic('sparkles',13)}</span><span class="mv-txt"><b>AI:</b> ${esc(al.verdict)}${al.confidence?`<span class="mini-conf ${al.confidence}">${al.confidence} confidence</span>`:""}</span></div>`
+    ? `<div class="mini-verdict"><span class="vi">${ic('sparkles',13)}</span><span class="mv-txt"><b>${t("aiPrefix")}</b> ${esc(al.verdict)}${al.confidence?`<span class="mini-conf ${al.confidence}">${t("confidence",{c:confLevel(al.confidence)})}</span>`:""}</span></div>`
     : "";
   const nav = alerts.length>1
     ? `<div class="alert-nav"><button class="anav" data-nav="-1">‹</button><span>${alertIdx+1} / ${alerts.length}</span><button class="anav" data-nav="1">›</button></div>`
@@ -293,8 +333,8 @@ function renderAlert(){
     </div>
     <div class="mini-alert-actions">
       ${nav}
-      ${al.pid?`<button class="mini-ask" data-ask="${al.pid}">${ic('sparkles',12)} Ask</button>`:""}
-      ${al.pid?`<button class="kill" data-end="${al.pid}">End task</button>`:""}
+      ${al.pid?`<button class="mini-ask" data-ask="${al.pid}">${ic('sparkles',12)} ${t("ask")}</button>`:""}
+      ${al.pid?`<button class="kill" data-end="${al.pid}">${t("endTask")}</button>`:""}
     </div></div>`;
   slot.querySelector("[data-collapse]").onclick=()=>{ alertCollapsed=true; renderAlert(); };
   slot.querySelectorAll("[data-nav]").forEach(b=>b.onclick=()=>{
@@ -328,8 +368,8 @@ function renderProcs(){
       <span class="proc-bar"><i style="width:${w}%;background:${color}"></i></span>
       <span class="proc-mem">${fmtMem(p.mem_mb)}</span>
       <span class="proc-acts">
-        <button class="proc-btn" data-ask="${p.pid}" title="Ask AI">${ic('sparkles',12)}</button>
-        <button class="proc-btn kill" data-end="${p.pid}" title="End task">${ic('pause',12)}</button>
+        <button class="proc-btn" data-ask="${p.pid}" title="${t('tAskAI')}">${ic('sparkles',12)}</button>
+        <button class="proc-btn kill" data-end="${p.pid}" title="${t('tEnd')}">${ic('pause',12)}</button>
       </span>`;
     pl.appendChild(row);
   }
@@ -341,20 +381,21 @@ function renderQA(){
   const name=procName[qaPid]||("PID "+qaPid);
   const a=window.__qa||{state:"idle",thread:[]};
   const threadHtml=a.thread.map(m=>`<div><div class="mini-qa-q">${esc(m.q)}</div>
-     <div class="mini-qa-a">${m.a?esc(m.a):'<span style="opacity:.6">thinking…</span>'}</div></div>`).join("");
+     <div class="mini-qa-a">${m.a?esc(m.a):`<span style="opacity:.6">${t("thinking")}</span>`}</div></div>`).join("");
   const flagged=lastData.procs.find(p=>p.pid===qaPid)?.flag;
+  const c3=flagged?t("chipFlag"):t("chipEnd");
   const chips=a.thread.length===0?`<div class="mini-qa-chips">
-     <button data-chip="Is it safe to end?">Is it safe to end?</button>
-     <button data-chip="Will I lose work?">Will I lose work?</button>
-     <button data-chip="${flagged?'Why is it flagged?':'Should I end it?'}">${flagged?'Why is it flagged?':'Should I end it?'}</button></div>`:"";
+     <button data-chip="${esc(t('chipSafe'))}">${t("chipSafe")}</button>
+     <button data-chip="${esc(t('chipLose'))}">${t("chipLose")}</button>
+     <button data-chip="${esc(c3)}">${c3}</button></div>`:"";
   slot.innerHTML=`<div class="mini-qa">
-    <div class="mini-qa-head"><span class="mini-qa-title">${ic('sparkles',14)} <span>Ask about ${esc(name)}</span></span>
+    <div class="mini-qa-head"><span class="mini-qa-title">${ic('sparkles',14)} <span>${t("askAbout",{name:esc(name)})}</span></span>
       <button class="mini-qa-x" id="qaX">${ic('x',13)}</button></div>
     <div class="mini-qa-thread">${threadHtml}</div>
     ${chips}
-    <div class="mini-qa-input"><input id="qaInput" placeholder="Ask anything about ${esc(name)}…" autofocus />
+    <div class="mini-qa-input"><input id="qaInput" placeholder="${esc(t('askPh',{name:name}))}" autofocus />
       <button id="qaSend">${ic('send',15)}</button></div>
-    <button class="mini-qa-escalate" id="qaOpen">Open full chat →</button></div>`;
+    <button class="mini-qa-escalate" id="qaOpen">${t("openChat")}</button></div>`;
   $("qaX").onclick=()=>{qaPid=null;window.__qa=null;renderQA();};
   $("qaOpen").onclick=async()=>{const api2=await api();api2.open_dashboard();};
   $("qaSend").onclick=qaSend;
@@ -390,12 +431,41 @@ document.addEventListener("click",async(e)=>{
   if(endEl){ const pid=Number(endEl.getAttribute("data-end")); confirmData={pid,name:(procName[pid]||"PID "+pid),mem:null}; renderAlert(); return; }
 });
 function setThemeIcon(){const dark=document.documentElement.getAttribute("data-theme")==="dark";$("themeBtn").innerHTML=ic(dark?"sun":"moon",15);}
+function setMiniLogo(){const dark=document.documentElement.getAttribute("data-theme")==="dark";const im=$("markImg");if(im)im.src=dark?"icon-dark.png":"icon-light.png";}
 function setChrome(){
-  $("mark").innerHTML=ic("shield",16);
+  $("mark").innerHTML='<img id="markImg" alt="" />';
+  setMiniLogo();
   $("closeBtn").innerHTML=ic("x",13);
-  $("openBtn").innerHTML=ic("maximize",15)+"<span>Open full dashboard</span>";
+  $("openBtn").innerHTML=ic("maximize",15)+`<span id="openLbl"></span>`;
   $("reBtn").innerHTML=ic("refresh",13);
   setThemeIcon();
+  applyLang();
+}
+function localizeStatic(){
+  document.documentElement.setAttribute("lang",LANG);
+  $("subTxt").textContent=t("sub");
+  $("aiBarL").textContent=t("aiFindings");
+  $("autoLbl").textContent=t("auto");
+  $("topAgentsLbl").textContent=t("topAgents");
+  const ol=$("openLbl"); if(ol) ol.textContent=t("openDash");
+  $("langBtn").textContent=LANG_CODE[LANG];
+  $("closeBtn").title=t("tHide");
+  $("reBtn").title=t("tReassess");
+  $("themeBtn").title=t("tTheme");
+  $("langBtn").title=t("tLang");
+}
+// switch language: persist + tell backend (AI follows) + re-localize UI. Does NOT
+// re-run AI — alerts refresh in the new language on the next ↻ / auto pass.
+async function applyLang(){
+  localizeStatic();
+  if(lastData){ renderAlert(); renderProcs(); }
+  if(qaPid!=null) renderQA();
+}
+async function cycleLang(){
+  const i=LANGS.indexOf(LANG); LANG=LANGS[(i+1)%LANGS.length];
+  localStorage.setItem("agt-lang",LANG);
+  try{const a=await api(); await a.set_lang(LANG);}catch(e){}
+  applyLang();
 }
 $("autoChk").addEventListener("change", async (e)=>{ const a=await api(); a.set_auto(e.target.checked); });
 $("reBtn").addEventListener("click", async ()=>{
@@ -404,10 +474,22 @@ $("reBtn").addEventListener("click", async ()=>{
 });
 $("openBtn").onclick=async()=>{const a=await api();a.open_dashboard();};
 $("closeBtn").onclick=async()=>{const a=await api();if(a.hide_panel)a.hide_panel();};
-$("themeBtn").onclick=()=>{const c=document.documentElement.getAttribute("data-theme");document.documentElement.setAttribute("data-theme",c==="dark"?"light":"dark");setThemeIcon();};
+$("themeBtn").onclick=()=>{const c=document.documentElement.getAttribute("data-theme");document.documentElement.setAttribute("data-theme",c==="dark"?"light":"dark");setThemeIcon();setMiniLogo();};
+$("langBtn").onclick=cycleLang;
+
+// native OS drag (smooth) — grab from anywhere except interactive controls
+document.body.addEventListener("mousedown", async (e)=>{
+  if(e.button!==0) return;
+  if(e.target.closest && e.target.closest("button,input,textarea,select,label,.switch,.proc-acts,.mini-qa-chips")) return;
+  try{const a=await api(); a.win_drag();}catch(err){}
+});
 
 setChrome();
-(async()=>{ await tick(); setInterval(tick,2500); })();
+(async()=>{
+  // adopt the shared language (set in the dashboard or a previous session)
+  try{const a=await api(); const r=await a.get_lang(); if(r&&r.lang&&I18N[r.lang]&&r.lang!==LANG){LANG=r.lang; localStorage.setItem("agt-lang",LANG); applyLang();}}catch(e){}
+  await tick(); setInterval(tick,2500);
+})();
 </script>
 </body>
 </html>

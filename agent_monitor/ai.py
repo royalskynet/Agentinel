@@ -15,7 +15,13 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
+
+# Serializes assessment so two windows (mini + dashboard) in the SAME process
+# never run a duplicate AI call: the first computes + writes the shared cache, the
+# second waits on this lock and then reads the fresh cache instead of re-running.
+_ASSESS_LOCK = threading.Lock()
 
 
 # ---------------------------------------------------------------------------
@@ -109,27 +115,80 @@ def preferred() -> str | None:
 # ---------------------------------------------------------------------------
 # Prompt builders
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Output-language control. EN is primary; the user can switch to Traditional or
+# Simplified Chinese. We DON'T generate multiple languages per call (that would
+# triple token cost) — instead one strong directive tells the model which
+# language to write its human-readable output in. The preference is persisted to
+# a small file so the dashboard and the mini panel (separate processes) agree.
+# ---------------------------------------------------------------------------
+_LANG_NAME = {
+    "en": "English",
+    "zh-TW": "Traditional Chinese (繁體中文)",
+    "zh-CN": "Simplified Chinese (简体中文)",
+}
+_LANG_FILE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "lang.txt")
+
+
+def get_lang() -> str:
+    try:
+        with open(_LANG_FILE, encoding="utf-8") as f:
+            v = f.read().strip()
+        if v in _LANG_NAME:
+            return v
+    except OSError:
+        pass
+    return "en"
+
+
+def set_lang(lang: str) -> str:
+    lang = lang if lang in _LANG_NAME else "en"
+    try:
+        os.makedirs(os.path.dirname(_LANG_FILE), exist_ok=True)
+        with open(_LANG_FILE, "w", encoding="utf-8") as f:
+            f.write(lang)
+    except OSError:
+        pass
+    return lang
+
+
+def _lang_line(lang: str | None) -> str:
+    name = _LANG_NAME.get(lang or "en", "English")
+    return ("IMPORTANT: Write ALL human-readable output (titles, details, verdicts, "
+            f"summaries, notes and chat replies) in {name}, regardless of the "
+            "language of these instructions or of the data below.\n")
+
+
 _SYSTEM_PRIMER = (
-    "你是一個本機資源治理助手,正在協助使用者管理他電腦上的執行中程序。**重點**關注同時"
-    "運行的多個 AI agent(Claude Code / Codex / Gemini / OpenCode / Hermes、MCP server、"
-    "dev server 等),但也要看其他大佔用的程序(瀏覽器、Slack、Docker container、忘關的"
-    "工具等)— 真正的資源問題不限於 agent。\n"
-    "以下提供目前的系統快照與規則引擎已標記的異常。請用繁體中文,精簡地:\n"
-    "1) 用一兩句總結現在最該注意什麼;\n"
-    "2) 針對每個值得處理的項目,指出 PID、原因、以及建議動作(關閉 / 暫停 / 保留 / 觀察);\n"
-    "3) 若有疑似洩漏、重複殘留 session、或非 agent 的大資源消耗者,明確指出可安全回收哪些、"
-    "哪些建議保留。\n"
-    "重要:你只負責建議,不要假裝已經執行任何動作。所有實際操作由使用者按鈕決定。\n"
+    "You are a local resource-governance assistant helping the user manage the "
+    "running processes on their machine. Focus on the many concurrent AI agents "
+    "(Claude Code / Codex / Gemini / OpenCode / Hermes, MCP servers, dev servers, "
+    "etc.), but also watch other heavy processes (browsers, Slack, Docker "
+    "containers, forgotten tools) — real resource problems aren't limited to "
+    "agents.\n"
+    "Below is the current system snapshot plus anomalies the rule engine flagged. "
+    "Be concise:\n"
+    "1) Summarise in a sentence or two what most deserves attention right now;\n"
+    "2) For each item worth handling, give the PID, the reason, and a suggested "
+    "action (kill / suspend / keep / watch);\n"
+    "3) Call out suspected leaks, duplicate leftover sessions, or non-agent heavy "
+    "users — say clearly which are safe to reclaim and which to keep.\n"
+    "You only ADVISE; never pretend to have performed any action. Every real "
+    "operation is decided by the user's button click.\n"
 )
 
 _PROCESS_PRIMER = (
-    "你是一個本機程序鑑定助手。使用者在他的電腦上看到下面這個程序,想知道「這到底是什麼」。"
-    "請用繁體中文,精簡地回答:\n"
-    "1) 這個程序是什麼、由什麼工具/框架啟動的(從命令列推斷);\n"
-    "2) 它現在大概在做什麼;\n"
-    "3) 佔用的資源是否正常,有沒有疑似洩漏 / 殘留 / 卡住;\n"
-    "4) 關閉它安全嗎?會影響什麼?建議:保留 / 可關閉 / 先暫停觀察。\n"
-    "只做判斷與建議,不要假裝已經執行任何動作。\n"
+    "You are a local process-identification assistant. The user sees the process "
+    "below on their machine and wants to know what it actually is. Be concise:\n"
+    "1) What this process is and what tool/framework launched it (infer from the "
+    "command line);\n"
+    "2) What it is probably doing right now;\n"
+    "3) Whether its resource use looks normal, or shows signs of a leak / leftover "
+    "/ being stuck;\n"
+    "4) Is it safe to end? What would it affect? Recommend: keep / safe to end / "
+    "suspend and watch first.\n"
+    "Only judge and advise; never pretend to have performed any action.\n"
 )
 
 
@@ -176,8 +235,8 @@ def build_system_context(snapshot: dict) -> str:
     return "\n".join(lines)
 
 
-def build_system_prompt(snapshot: dict) -> str:
-    return _SYSTEM_PRIMER + "\n\n" + build_system_context(snapshot)
+def build_system_prompt(snapshot: dict, lang: str | None = None) -> str:
+    return _lang_line(lang) + _SYSTEM_PRIMER + "\n\n" + build_system_context(snapshot)
 
 
 def build_process_context(p: dict) -> str:
@@ -196,8 +255,8 @@ def build_process_context(p: dict) -> str:
     return "\n".join(lines)
 
 
-def build_process_prompt(p: dict) -> str:
-    return _PROCESS_PRIMER + "\n\n" + build_process_context(p)
+def build_process_prompt(p: dict, lang: str | None = None) -> str:
+    return _lang_line(lang) + _PROCESS_PRIMER + "\n\n" + build_process_context(p)
 
 
 def build_tree_context(node: dict) -> str:
@@ -230,27 +289,29 @@ def build_tree_context(node: dict) -> str:
 # whole system. Engine-agnostic; works with claude/codex/gemini/opencode.
 # ---------------------------------------------------------------------------
 _CHAT_PRIMER = (
-    "你是本機資源與程序顧問,正在跟使用者對話。根據下方提供的「情境資訊」回答他的問題,"
-    "繁體中文、精簡、實用。可以推斷與給建議(保留 / 關閉 / 觀察等),但只做判斷與建議,"
-    "不要假裝已經執行任何動作。若資訊不足,直接說明還需要看什麼。\n"
+    "You are a local resource & process advisor talking with the user. Answer "
+    "their questions using the context below — concise, practical. You may infer "
+    "and recommend (keep / end / watch, etc.), but only judge and advise; never "
+    "pretend to have performed any action. If the info is insufficient, say what "
+    "else you'd need to see.\n"
 )
 
 
-def build_chat_prompt(context_text: str, messages: list[dict]) -> str:
-    lines = [_CHAT_PRIMER, "", context_text, "", "=== 對話紀錄 ==="]
+def build_chat_prompt(context_text: str, messages: list[dict], lang: str | None = None) -> str:
+    lines = [_lang_line(lang) + _CHAT_PRIMER, "", context_text, "", "=== conversation ==="]
     for m in messages:
-        who = "使用者" if m.get("role") == "user" else "助手"
-        lines.append(f"{who}:{m.get('content', '')}")
-    lines.append("助手:")
+        who = "User" if m.get("role") == "user" else "Assistant"
+        lines.append(f"{who}: {m.get('content', '')}")
+    lines.append("Assistant:")
     return "\n".join(lines)
 
 
 def chat(context_text: str, messages: list[dict],
-         which: str | None = None, timeout: float = 150.0) -> dict:
+         which: str | None = None, timeout: float = 150.0, lang: str | None = None) -> dict:
     which = which or preferred()
     if not which:
-        return {"ok": False, "error": "找不到可用的 AI CLI(請確認在 PATH 上)。"}
-    return _run_cli(which, build_chat_prompt(context_text, messages), timeout)
+        return {"ok": False, "error": "No usable AI CLI found (check it's on PATH)."}
+    return _run_cli(which, build_chat_prompt(context_text, messages, lang), timeout)
 
 
 # ---------------------------------------------------------------------------
@@ -290,18 +351,20 @@ def _run_cli(which: str, prompt: str, timeout: float) -> dict:
     return {"ok": True, "engine": which, "text": out}
 
 
-def analyze(snapshot: dict, which: str | None = None, timeout: float = 180.0) -> dict:
+def analyze(snapshot: dict, which: str | None = None, timeout: float = 180.0,
+            lang: str | None = None) -> dict:
     which = which or preferred()
     if not which:
-        return {"ok": False, "error": "找不到 claude 或 codex CLI(請確認在 PATH 上)。"}
-    return _run_cli(which, build_system_prompt(snapshot), timeout)
+        return {"ok": False, "error": "No claude/codex CLI found (check it's on PATH)."}
+    return _run_cli(which, build_system_prompt(snapshot, lang), timeout)
 
 
-def analyze_process(proc: dict, which: str | None = None, timeout: float = 120.0) -> dict:
+def analyze_process(proc: dict, which: str | None = None, timeout: float = 120.0,
+                    lang: str | None = None) -> dict:
     which = which or preferred()
     if not which:
-        return {"ok": False, "error": "找不到 claude 或 codex CLI(請確認在 PATH 上)。"}
-    return _run_cli(which, build_process_prompt(proc), timeout)
+        return {"ok": False, "error": "No claude/codex CLI found (check it's on PATH)."}
+    return _run_cli(which, build_process_prompt(proc, lang), timeout)
 
 
 # ---------------------------------------------------------------------------
@@ -312,17 +375,20 @@ import json as _json
 import re as _re
 
 _PLAN_PRIMER = (
-    "你是一個本機資源清理顧問。下面是 app 已經算好的「候選清理動作」(路徑與回收量都是"
-    "實際掃描出來的,不要更動數字)。請你做判斷:哪些建議現在做、哪些先別動、風險多高、"
-    "用一句話說明。只輸出 JSON,格式如下,不要有其他文字:\n"
-    '{"summary":"一兩句總結整體建議",'
-    '"items":[{"id":"<候選id>","recommend":true/false,'
-    '"risk":"safe|low|medium|high","note":"一句話原因"}]}\n'
+    "You are a local resource-cleanup advisor. Below are cleanup candidates the "
+    "app has already computed (paths and reclaim sizes were measured by a real "
+    "scan — do NOT change the numbers). Your job is to triage: which to do now, "
+    "which to leave alone, how risky each is, and a one-line reason. Output ONLY "
+    "JSON in this exact shape, no other text:\n"
+    '{"summary":"one or two sentences summarising the overall recommendation",'
+    '"items":[{"id":"<candidate id>","recommend":true/false,'
+    '"risk":"safe|low|medium|high","note":"one-line reason"}]}\n'
+    "Write the summary and every note in the requested output language.\n"
 )
 
 
-def build_plan_prompt(candidates: list[dict], context: dict) -> str:
-    lines = [_PLAN_PRIMER, "", "=== 系統概況 ==="]
+def build_plan_prompt(candidates: list[dict], context: dict, lang: str | None = None) -> str:
+    lines = [_lang_line(lang) + _PLAN_PRIMER, "", "=== 系統概況 ==="]
     s = context.get("system", {})
     lines.append(f"RAM {s.get('ram_used_gb')}/{s.get('ram_total_gb')} GB ({s.get('ram_pct')}%)")
     for d in context.get("drives", []):
@@ -347,13 +413,13 @@ def _extract_json(text: str) -> dict | None:
 
 
 def plan_review(candidates: list[dict], context: dict,
-                which: str | None = None, timeout: float = 150.0) -> dict:
+                which: str | None = None, timeout: float = 150.0, lang: str | None = None) -> dict:
     """Ask the CLI to triage candidates. Returns {ok, summary, items} or a
     graceful fallback (ok=False) so the app can still show rule-based defaults."""
     which = which or preferred()
     if not which or not candidates:
         return {"ok": False, "error": "no-cli-or-candidates"}
-    res = _run_cli(which, build_plan_prompt(candidates, context), timeout)
+    res = _run_cli(which, build_plan_prompt(candidates, context, lang), timeout)
     if not res.get("ok"):
         return {"ok": False, "error": res.get("error", "cli-failed")}
     data = _extract_json(res.get("text", ""))
@@ -369,20 +435,28 @@ def plan_review(candidates: list[dict], context: dict,
 # so we never call the CLI every few seconds.
 # ---------------------------------------------------------------------------
 _ASSESS_PRIMER = (
-    "你是本機資源分析顧問。根據下面的系統快照(含規則引擎的初步標記,可能有誤),"
-    "判斷『真正值得使用者注意』的問題並做出有深度的分析。重點關注:AI agent 記憶體洩漏、"
-    "殭屍/孤兒程序、同專案重複殘留的 agent session、失控的大佔用者(含非 agent)。\n"
-    "務必正確辨識系統程序(Memory Compression、dwm、svchost、System、Registry、瀏覽器本體等)"
-    "—— 這些通常正常,不要誤判成『忘了關的 session』或洩漏。寧可少報也不要亂報。\n"
-    "每筆 finding 的分析要具體、有證據,不要只說『能不能砍』。\n"
-    "只輸出 JSON,不要任何其他文字,格式如下:\n"
-    '{"findings":[{"severity":"critical|warn|info","title":"精簡標題(點出是什麼問題)",'
-    '"detail":"2-3 句深入分析:這程序在做什麼、為什麼值得注意(引用具體證據如記憶體大小/成長、'
-    '閒置多久、子程序數、佔用的 port、父程序狀態)、不處理會怎樣",'
-    '"pids":[相關PID數字],"action":"kill|kill-tree|review|none",'
-    '"verdict":"繁體中文,一句可信的結論+理由,例如『可安全結束 — 閒置 6 小時且無未存檔工作』",'
+    "You are a local resource-analysis advisor. Using the system snapshot below "
+    "(which includes the rule engine's preliminary flags — these may be wrong), "
+    "decide which problems TRULY deserve the user's attention and analyse them in "
+    "depth. Focus on: AI-agent memory leaks, zombie/orphan processes, duplicate "
+    "leftover agent sessions in the same project, runaway heavy users (agent or "
+    "not).\n"
+    "Be sure to correctly identify system processes (Memory Compression, dwm, "
+    "svchost, System, Registry, the browser itself, etc.) — these are usually "
+    "normal; do NOT mistake them for 'forgotten sessions' or leaks. Prefer "
+    "under-reporting to false alarms.\n"
+    "Each finding's analysis must be specific and evidence-based, not just "
+    "'can I kill it'.\n"
+    "Output ONLY JSON, no other text, in this exact shape:\n"
+    '{"findings":[{"severity":"critical|warn|info","title":"concise title naming the problem",'
+    '"detail":"2-3 sentences of deep analysis: what this process is doing, why it deserves '
+    'attention (cite concrete evidence — memory size/growth, idle time, child count, bound '
+    'ports, parent state), and what happens if ignored",'
+    '"pids":[related PID numbers],"action":"kill|kill-tree|review|none",'
+    '"verdict":"one credible conclusion + reason, e.g. \'Safe to end — idle 6h with no unsaved work\'",'
     '"confidence":"high|medium|low"}]}\n'
-    "detail 與 verdict 都用繁體中文。沒有值得注意的問題時,findings 給空陣列 []。"
+    "Write the title, detail and verdict in the requested output language. "
+    "When nothing deserves attention, return an empty array: findings: []."
 )
 
 
@@ -406,11 +480,12 @@ _MINI_ASK_PRIMER = (
 )
 
 
-def verdict(proc: dict, which: str | None = None, timeout: float = 90.0) -> dict:
+def verdict(proc: dict, which: str | None = None, timeout: float = 90.0,
+            lang: str | None = None) -> dict:
     which = which or preferred()
     if not which:
         return {"ok": False, "error": "no-cli"}
-    res = _run_cli(which, _VERDICT_PRIMER + "\n\n" + build_process_context(proc), timeout)
+    res = _run_cli(which, _lang_line(lang) + _VERDICT_PRIMER + "\n\n" + build_process_context(proc), timeout)
     if not res.get("ok"):
         return {"ok": False, "error": res.get("error", "cli-failed")}
     data = _extract_json(res.get("text", ""))
@@ -424,11 +499,11 @@ def verdict(proc: dict, which: str | None = None, timeout: float = 90.0) -> dict
 
 
 def mini_ask(proc: dict, messages: list[dict], which: str | None = None,
-             timeout: float = 90.0) -> dict:
+             timeout: float = 90.0, lang: str | None = None) -> dict:
     which = which or preferred()
     if not which:
         return {"ok": False, "error": "no-cli"}
-    ctx = _MINI_ASK_PRIMER + "\n\n" + build_process_context(proc) + "\n\n=== conversation ===\n"
+    ctx = _lang_line(lang) + _MINI_ASK_PRIMER + "\n\n" + build_process_context(proc) + "\n\n=== conversation ===\n"
     for m in messages:
         who = "User" if m.get("role") == "user" else "You"
         ctx += f"{who}: {m.get('content','')}\n"
@@ -440,36 +515,54 @@ _DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 _ASSESS_CACHE = os.path.join(_DATA_DIR, "assess_cache.json")
 
 
-def assess_cached(snapshot: dict, which: str | None = None, ttl: float = 900.0) -> dict:
+def assess_cached(snapshot: dict, which: str | None = None, ttl: float = 900.0,
+                  lang: str | None = None) -> dict:
     """Shared on-disk assessment cache so the mini panel and the full dashboard
     (separate processes) reuse one AI assessment instead of each running its own.
-    Returns the cached findings if fresh (< ttl), else runs assess() and stores it."""
-    try:
-        with open(_ASSESS_CACHE, encoding="utf-8") as f:
-            c = _json.load(f)
-        if (time.time() - c.get("ts", 0)) < ttl and isinstance(c.get("findings"), list):
-            return {"ok": True, "findings": c["findings"], "engine": c.get("engine"), "cached": True}
-    except (OSError, ValueError):
-        pass
-    res = assess(snapshot, which=which)
-    if res.get("ok"):
+    Returns the cached findings if fresh (< ttl) AND in the same language, else
+    runs assess() and stores it."""
+    lang = lang or get_lang()
+
+    def _fresh():
         try:
-            os.makedirs(_DATA_DIR, exist_ok=True)
-            with open(_ASSESS_CACHE, "w", encoding="utf-8") as f:
-                _json.dump({"ts": time.time(), "findings": res.get("findings", []),
-                            "engine": res.get("engine")}, f, ensure_ascii=False)
-        except OSError:
+            with open(_ASSESS_CACHE, encoding="utf-8") as f:
+                c = _json.load(f)
+            if ((time.time() - c.get("ts", 0)) < ttl and isinstance(c.get("findings"), list)
+                    and c.get("lang", "en") == lang):
+                return {"ok": True, "findings": c["findings"], "engine": c.get("engine"), "cached": True}
+        except (OSError, ValueError):
             pass
-    return res
+        return None
+
+    hit = _fresh()
+    if hit:
+        return hit
+    # Miss: serialize so a concurrent caller (the other window) doesn't run a
+    # duplicate AI pass — it'll wait here, then find the cache the first one wrote.
+    with _ASSESS_LOCK:
+        hit = _fresh()
+        if hit:
+            return hit
+        res = assess(snapshot, which=which, lang=lang)
+        if res.get("ok"):
+            try:
+                os.makedirs(_DATA_DIR, exist_ok=True)
+                with open(_ASSESS_CACHE, "w", encoding="utf-8") as f:
+                    _json.dump({"ts": time.time(), "findings": res.get("findings", []),
+                                "engine": res.get("engine"), "lang": lang}, f, ensure_ascii=False)
+            except OSError:
+                pass
+        return res
 
 
-def assess(snapshot: dict, which: str | None = None, timeout: float = 150.0) -> dict:
+def assess(snapshot: dict, which: str | None = None, timeout: float = 150.0,
+           lang: str | None = None) -> dict:
     """Ask the CLI to write contextual findings. Returns {ok, findings, engine}
     or {ok: False} so the UI can fall back to the rule-engine findings."""
     which = which or preferred()
     if not which:
-        return {"ok": False, "error": "找不到可用的 AI CLI。"}
-    prompt = _ASSESS_PRIMER + "\n\n" + build_system_context(snapshot)
+        return {"ok": False, "error": "No usable AI CLI found."}
+    prompt = _lang_line(lang) + _ASSESS_PRIMER + "\n\n" + build_system_context(snapshot)
     res = _run_cli(which, prompt, timeout)
     if not res.get("ok"):
         return {"ok": False, "error": res.get("error", "cli-failed")}

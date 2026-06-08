@@ -24,3 +24,6 @@ _*.log
 *_debug.log
 bridge_test.log
 _ok.txt
+
+# editor/backup files
+*.bak

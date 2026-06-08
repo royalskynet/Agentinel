@@ -33,7 +33,7 @@ APP_PY = os.path.join(HERE, "app.py")
 # object) recurses infinitely → the JS bridge fails to init. Keep it module-level.
 _WIN = {"window": None, "visible": True}
 
-W, H = 372, 600
+W, H = 372, 668
 IS_WIN = sys.platform.startswith("win")
 
 
@@ -56,8 +56,14 @@ def _anchor() -> tuple[int, int]:
 
 
 class MiniApi:
-    def __init__(self):
-        self.monitor = engine.Monitor()
+    def __init__(self, monitor=None, open_dashboard_cb=None):
+        # accept a shared Monitor (unified launcher) or make our own (standalone
+        # `python mini.py`). Monitor is thread-safe across both windows.
+        self.monitor = monitor or engine.Monitor()
+        # When run inside the unified process the launcher passes a callback that
+        # opens the dashboard as a sibling WINDOW (no second process). Standalone
+        # mini.py leaves this None and falls back to spawning app.py.
+        self._open_dashboard_cb = open_dashboard_cb
         # prime cpu counters in the BACKGROUND — the first scan can take many
         # seconds on a busy machine and must NOT block window creation.
         threading.Thread(target=self._safe_warm, daemon=True).start()
@@ -86,7 +92,7 @@ class MiniApi:
             snap = self.monitor.snapshot()
             # force=True (manual ↻) bypasses cache for a fresh analysis; else
             # the 15-min shared cache throttles token spend.
-            res = ai.assess_cached(snap, ttl=0 if force else 900.0)
+            res = ai.assess_cached(snap, ttl=0 if force else 900.0, lang=ai.get_lang())
             with self._lock:
                 if res.get("ok"):
                     self._assess = {"state": "done", "findings": res.get("findings", []), "ts": time.time()}
@@ -118,6 +124,45 @@ class MiniApi:
         """Manual re-analyze — fresh AI pass, bypassing the cache."""
         self._start_assess(force=True)
         return {"state": "running"}
+
+    def get_lang(self) -> dict:
+        return {"lang": ai.get_lang()}
+
+    def set_lang(self, lang: str) -> dict:
+        # shared with the dashboard via data/lang.txt — AI output follows it. We
+        # do NOT auto re-run analysis on a language switch (token-frugal); the
+        # next manual ↻ / auto pass produces alerts in the new language.
+        return {"lang": ai.set_lang(lang)}
+
+    def win_drag(self) -> dict:
+        """Native OS drag (Win32 WM_NCLBUTTONDOWN/HTCAPTION) — smooth, no per-frame
+        JS↔native round-trips like pywebview's easy_drag."""
+        if not IS_WIN:
+            return {}
+        w = _WIN.get("window")
+        form = getattr(w, "native", None) if w else None
+        if form is None:
+            return {}
+        import ctypes
+
+        def _do():
+            try:
+                u = ctypes.windll.user32
+                u.ReleaseCapture()
+                hwnd = int(form.Handle.ToInt64())
+                u.SendMessageW(ctypes.c_void_p(hwnd), 0xA1, 0x0002, 0)  # WM_NCLBUTTONDOWN, HTCAPTION
+            except Exception:  # noqa: BLE001
+                pass
+
+        try:
+            if form.InvokeRequired:
+                from System import Action
+                form.Invoke(Action(_do))
+            else:
+                _do()
+        except Exception:  # noqa: BLE001
+            pass
+        return {}
 
     def mini_snapshot(self) -> dict:
         snap = self.monitor.snapshot()
@@ -197,7 +242,7 @@ class MiniApi:
                 messages.append({"role": "assistant", "content": turn["a"]})
 
         def worker():
-            res = ai.mini_ask(proc, messages) if proc else {"ok": False, "error": "gone"}
+            res = ai.mini_ask(proc, messages, lang=ai.get_lang()) if proc else {"ok": False, "error": "gone"}
             ans = res.get("text", "") if res.get("ok") else ("(" + res.get("error", "failed") + ")")
             with self._lock:
                 a2 = self._asks.get(pid)
@@ -230,8 +275,17 @@ class MiniApi:
             pass
 
     def open_dashboard(self):
-        # Don't stack duplicate dashboards — each is ~250-540MB and reruns AI on
-        # launch. If one is already running, just don't spawn another.
+        # Unified process: open the dashboard as a sibling window (no 2nd process,
+        # no AI re-run — the launcher just shows the existing window).
+        if self._open_dashboard_cb:
+            try:
+                self._open_dashboard_cb()
+            except Exception:  # noqa: BLE001
+                pass
+            self.hide_panel()
+            return {"already_open": True}
+        # Standalone fallback: don't stack duplicate dashboards — each is its own
+        # process (~250-540MB). If one is already running, don't spawn another.
         if not _dashboard_running():
             try:
                 flags = 0x00000008 if IS_WIN else 0  # DETACHED_PROCESS
@@ -257,12 +311,16 @@ def _dashboard_running() -> bool:
 
 
 def _tray_image() -> Image.Image:
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle([6, 6, 58, 58], radius=16, fill=(63, 123, 246, 255))
-    # simple shield/check mark
-    d.line([(22, 33), (29, 41), (44, 23)], fill=(255, 255, 255, 255), width=6, joint="curve")
-    return img
+    # use the real app logo for the tray / menu-bar icon
+    try:
+        p = os.path.join(HERE, "ui", "icon-256.png")
+        return Image.open(p).convert("RGBA").resize((64, 64), Image.LANCZOS)
+    except Exception:  # noqa: BLE001 — fall back to a drawn shield
+        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle([6, 6, 58, 58], radius=16, fill=(63, 123, 246, 255))
+        d.line([(22, 33), (29, 41), (44, 23)], fill=(255, 255, 255, 255), width=6, joint="curve")
+        return img
 
 
 def main():
@@ -271,7 +329,7 @@ def main():
     window = webview.create_window(
         "Agentinel Mini", url=MINI_UI, js_api=api,
         width=W, height=H, x=x, y=y,
-        frameless=True, easy_drag=True, resizable=False,
+        frameless=True, easy_drag=False, resizable=False,   # native drag via win_drag
         on_top=True, hidden=False,        # show on launch so it's obviously running
     )
     _WIN["window"] = window

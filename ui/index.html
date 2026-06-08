@@ -1,151 +1,129 @@
 <!DOCTYPE html>
-<html lang="zh-Hant">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Agent Monitor</title>
+  <title>Agentinel</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="logo">◉</span>
-      <div>
-        <div class="title">Agentinel</div>
-        <div class="subtitle">本機 AI agent 資源哨兵</div>
-      </div>
+  <!-- ───────────── custom title bar (frameless window) ───────────── -->
+  <div class="titlebar">
+    <div class="tb-drag" id="tbDrag">
+      <img class="tb-logo" id="tbLogo" src="icon-dark.png" alt="" />
+      <span class="tb-name">Agentinel</span>
     </div>
-
-    <div class="sysstats" id="sysstats">
-      <div class="stat">
-        <div class="stat-label">記憶體</div>
-        <div class="bar"><div class="bar-fill" id="ramFill"></div></div>
-        <div class="stat-val" id="ramVal">—</div>
-      </div>
-      <div class="stat small">
-        <div class="stat-label">CPU</div>
-        <div class="stat-val" id="cpuVal">—</div>
-      </div>
-      <div class="stat small">
-        <div class="stat-label">Swap</div>
-        <div class="stat-val" id="swapVal">—</div>
-      </div>
-    </div>
-
-    <div class="controls">
-      <span class="engine-select-wrap" title="AI 分析引擎">引擎
-        <select id="engineSelect" class="engine-select"><option>—</option></select>
-      </span>
-      <button class="btn ai" id="aiBtn">⚡ 問 AI 分析</button>
-      <label class="toggle"><input type="checkbox" id="noiseToggle" checked /> 顯示全部程序</label>
-      <label class="toggle"><input type="checkbox" id="autoToggle" checked /> 自動刷新資源</label>
-      <label class="toggle"><input type="checkbox" id="treeToggle" /> 樹狀檢視</label>
-    </div>
-  </header>
-
-  <nav class="tabs">
-    <button class="tab active" data-view="procs">🧠 程序 / 記憶體</button>
-    <button class="tab" data-view="disk">💾 磁碟 / 儲存</button>
-    <button class="tab" data-view="plan">🤖 清理計畫</button>
-  </nav>
-
-  <main>
-    <!-- ===== 程序 / 記憶體 ===== -->
-    <div id="viewProcs" class="view">
-      <div class="find-bar">
-        <div class="find-source" id="findSource">異常偵測:規則引擎(即時)</div>
-        <div class="find-ctrls">
-          <select id="assessAuto" class="engine-select" title="AI 自動評估間隔(不影響表格刷新)">
-            <option value="0">AI 自動評估:關閉</option>
-            <option value="120">每 2 分鐘</option>
-            <option value="300">每 5 分鐘</option>
-            <option value="600">每 10 分鐘</option>
-          </select>
-          <button class="btn ai" id="assessBtn">AI 評估</button>
-        </div>
-      </div>
-      <section id="findings" class="findings"></section>
-      <section class="table-wrap">
-        <div class="table-head" id="procHead">
-          <span class="sortable" data-sort="label">程序<span class="sort-ind"></span></span>
-          <span class="sortable" data-sort="category">分類<span class="sort-ind"></span></span>
-          <span class="sortable" data-sort="mem_mb">記憶體<span class="sort-ind"></span></span>
-          <span class="sortable" data-sort="cpu">CPU<span class="sort-ind"></span></span>
-          <span class="sortable" data-sort="age_hr">存活<span class="sort-ind"></span></span>
-          <span>父程序 / Port</span><span>動作</span>
-        </div>
-        <div id="procList" class="proc-list"></div>
-      </section>
-    </div>
-
-    <!-- ===== 磁碟 / 儲存 ===== -->
-    <div id="viewDisk" class="view" hidden>
-      <div class="disk-bar">
-        <div id="diskReclaim" class="disk-reclaim">可回收估計:—</div>
-        <button class="btn" id="diskRescan">↻ 重新掃描</button>
-      </div>
-      <div id="diskDrives" class="disk-drives"></div>
-      <div class="table-wrap">
-        <div class="table-head disk-head-row">
-          <span>項目</span><span>分類</span><span>大小</span><span>所在磁碟</span>
-          <span>近 7 天成長</span><span>路徑</span>
-        </div>
-        <div id="diskList" class="proc-list"></div>
-      </div>
-
-      <!-- 全盤深掃:不限預設清單,找出任何最大資料夾 -->
-      <div class="disk-bar deep-bar">
-        <div class="deep-hint">🔍 全盤深掃 — 走遍整顆磁碟,找出<b>任何</b>最大資料夾(適應你這台電腦,不限上面的預設清單)</div>
-        <div class="deep-ctrls">
-          <select id="deepDrive" class="engine-select"></select>
-          <button class="btn" id="deepBtn">開始深掃</button>
-        </div>
-      </div>
-      <div id="deepSection" hidden>
-        <div class="table-wrap">
-          <div class="table-head deep-head-row">
-            <span>資料夾</span><span>分類</span><span>大小</span><span>路徑</span>
-          </div>
-          <div id="deepList" class="proc-list"></div>
-        </div>
-        <div class="deep-files-title">最大單一檔案(&gt;1GB)</div>
-        <div id="deepFiles" class="deep-files"></div>
-      </div>
-    </div>
-
-    <!-- ===== 🤖 清理計畫 (Phase 2) ===== -->
-    <div id="viewPlan" class="view" hidden>
-      <div class="disk-bar">
-        <div class="deep-hint">🤖 Agent 掃描 RAM + 磁碟,提出一份清理計畫。<b>數字是實測、AI 只負責判斷,你勾選才執行。</b></div>
-        <button class="btn ai" id="planBuildBtn">⚡ 產生清理計畫</button>
-      </div>
-      <div id="planSummary" class="plan-summary" hidden></div>
-      <div id="planList" class="plan-list"></div>
-      <div id="planFooter" class="plan-footer" hidden>
-        <div id="planSelTotal" class="plan-sel-total">已選 0 項 · 預估回收 0 GB</div>
-        <button class="btn danger" id="planRunBtn">▶ 執行選取的動作</button>
-      </div>
-      <div id="planResults" class="plan-results"></div>
-    </div>
-  </main>
-
-  <!-- AI chat drawer -->
-  <div class="drawer" id="aiDrawer">
-    <div class="drawer-head">
-      <span id="aiDrawerTitle">AI</span>
-      <span class="drawer-head-actions">
-        <button class="btn mini" id="aiReset" title="清除這個對話">🗑 清除</button>
-        <button class="btn ghost" id="aiClose">關閉</button>
-      </span>
-    </div>
-    <div class="chat-msgs" id="chatMsgs"></div>
-    <div class="chat-input">
-      <textarea id="chatBox" rows="2" placeholder="針對這個程序追問任何問題…(Enter 送出 · Shift+Enter 換行)"></textarea>
-      <button class="btn ai" id="chatSend">送出</button>
+    <div class="tb-win">
+      <button class="tb-btn" id="winMin" title="Minimize"></button>
+      <button class="tb-btn" id="winMax" title="Maximize"></button>
+      <button class="tb-btn tb-x" id="winClose" title="Close"></button>
     </div>
   </div>
 
-  <div class="toast" id="toast"></div>
+  <div class="app">
+    <!-- ───────────── sidebar ───────────── -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" id="brandMark"></div>
+        <div>
+          <div class="brand-name">Agentinel</div>
+          <div class="brand-sub" data-i18n="brandSub">Resource sentinel</div>
+        </div>
+      </div>
+
+      <div class="nav-label" data-i18n="navMonitor">Monitor</div>
+      <nav id="nav">
+        <div class="nav-item active" data-view="procs">
+          <span class="nav-ico" data-ico="layers"></span>
+          <span class="lbl" data-i18n="navProcs">Processes</span>
+          <span class="nav-badge crit" id="navCrit" hidden>0</span>
+        </div>
+        <div class="nav-item" data-view="disk">
+          <span class="nav-ico" data-ico="drive"></span>
+          <span class="lbl" data-i18n="navDisk">Disk &amp; Storage</span>
+        </div>
+        <div class="nav-item" data-view="plan">
+          <span class="nav-ico" data-ico="sparkles"></span>
+          <span class="lbl" data-i18n="navPlan">Cleanup Plan</span>
+        </div>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="engine-pick">
+          <div class="ep-label"><i class="ep-dot"></i><span data-i18n="aiEngine">AI Engine</span></div>
+          <select class="input" id="engineSelect"></select>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ───────────── main ───────────── -->
+    <div class="main">
+      <div class="topbar">
+        <div>
+          <div class="page-title" id="pageTitle">Processes &amp; Memory</div>
+          <div class="page-sub" id="pageSub"></div>
+        </div>
+        <div class="topbar-spacer"></div>
+        <div class="search">
+          <span data-ico="search"></span>
+          <input id="searchInput" data-i18n-ph="searchPh" />
+        </div>
+        <button class="iconbtn" id="themeToggle"></button>
+        <select class="input" id="langSelect" data-i18n-title="language" style="width:auto">
+          <option value="en">EN</option>
+          <option value="zh-TW">繁中</option>
+          <option value="zh-CN">简中</option>
+        </select>
+        <button class="btn primary" id="askAiBtn"><span data-ico="sparkles"></span><span data-i18n="askAi">Ask AI</span></button>
+      </div>
+
+      <div class="scroll-area">
+        <div class="health-strip" id="healthStrip"></div>
+        <div id="procToolbar"></div>
+        <div id="viewBody"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ───────────── overlays ───────────── -->
+  <div class="scrim" id="drawerScrim"></div>
+  <div class="drawer" id="drawer">
+    <div class="drawer-head">
+      <div class="dh-ico" data-ico="sparkles"></div>
+      <div style="min-width:0">
+        <div class="dh-t" id="drawerTitle"></div>
+        <div class="dh-s" id="drawerSub"></div>
+      </div>
+      <div class="dh-actions">
+        <button class="iconbtn" id="drawerReset" data-i18n-title="reanalyze"><span data-ico="refresh"></span></button>
+        <button class="iconbtn" id="drawerClose" data-i18n-title="close"><span data-ico="x"></span></button>
+      </div>
+    </div>
+    <div class="chat-msgs" id="chatMsgs"></div>
+    <div class="chat-suggest" id="chatSuggest"></div>
+    <div class="chat-input">
+      <textarea id="chatBox" rows="1" data-i18n-ph="chatPh"></textarea>
+      <button class="send" id="chatSend"><span data-ico="send"></span></button>
+    </div>
+  </div>
+
+  <div class="modal-scrim" id="modalScrim">
+    <div class="modal" id="modal">
+      <div class="modal-body">
+        <div class="modal-ico" id="modalIco"></div>
+        <div>
+          <h3 id="modalTitle"></h3>
+          <p id="modalBody"></p>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" id="modalCancel" data-i18n="cancel">Cancel</button>
+        <button class="btn danger" id="modalConfirm"></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-wrap" id="toastWrap"></div>
 
   <script src="app.js"></script>
 </body>

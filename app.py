@@ -22,11 +22,26 @@ from agent_monitor import engine, actions, ai, disk, plan
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 UI = os.path.join(HERE, "ui", "index.html")
+ICON = os.path.join(HERE, "icon.ico") if sys.platform.startswith("win") \
+    else os.path.join(HERE, "ui", "icon.png")
+
+# The dashboard window lives module-level (NOT on the js_api object — pywebview
+# serializes js_api attributes for JS and walking a Window/COM object recurses
+# forever). The custom title-bar buttons drive these.
+_DASH_WIN = {"w": None, "maximized": False, "on_close": None}
+
+
+def set_dashboard_window(win, on_close=None):
+    _DASH_WIN["w"] = win
+    _DASH_WIN["on_close"] = on_close
+    _DASH_WIN["maximized"] = False
 
 
 class Api:
-    def __init__(self):
-        self.monitor = engine.Monitor()
+    def __init__(self, monitor=None):
+        # accept a shared Monitor (unified single-process launcher) or make our
+        # own (running `python app.py` standalone). Monitor is thread-safe.
+        self.monitor = monitor or engine.Monitor()
         # The first psutil enumeration of a busy machine takes several seconds.
         # Do it on a background thread so the WINDOW APPEARS INSTANTLY instead of
         # hanging on a blank screen. The UI shows a "warming up" state until done.
@@ -49,6 +64,8 @@ class Api:
         self._assess = {"state": "none"}
         # which CLI to use for analysis; user can switch (e.g. claude <-> codex)
         self._engine = ai.preferred()
+        # output language for AI text (en / zh-TW / zh-CN); shared with mini panel
+        self._lang = ai.get_lang()
 
         # disk scan is cached + run on a background thread (sizing can be slow
         # on machines with huge Downloads/Docker folders)
@@ -78,6 +95,73 @@ class Api:
         if name in ai.ENGINES and ai.detect_cli().get(name):
             self._engine = name
         return {"current": self._engine}
+
+    def get_lang(self) -> dict:
+        return {"lang": self._lang}
+
+    def set_lang(self, lang: str) -> dict:
+        self._lang = ai.set_lang(lang)
+        return {"lang": self._lang}
+
+    # ---- custom title-bar window controls (frameless window) ----
+    def win_minimize(self) -> dict:
+        w = _DASH_WIN["w"]
+        if w:
+            try: w.minimize()
+            except Exception: pass  # noqa: E722
+        return {}
+
+    def win_maximize(self) -> dict:
+        w = _DASH_WIN["w"]
+        if w:
+            try:
+                if _DASH_WIN["maximized"]:
+                    w.restore(); _DASH_WIN["maximized"] = False
+                else:
+                    w.maximize(); _DASH_WIN["maximized"] = True
+            except Exception: pass  # noqa: E722
+        return {"maximized": _DASH_WIN["maximized"]}
+
+    def win_close(self) -> dict:
+        # unified app hides (registered on_close); standalone destroys.
+        if _DASH_WIN["on_close"]:
+            try: _DASH_WIN["on_close"]()
+            except Exception: pass  # noqa: E722
+        elif _DASH_WIN["w"]:
+            try: _DASH_WIN["w"].destroy()
+            except Exception: pass  # noqa: E722
+        return {}
+
+    def win_drag(self) -> dict:
+        """Hand the title-bar drag to the OS (Win32 WM_NCLBUTTONDOWN/HTCAPTION) so
+        the window moves natively — smooth, no per-frame JS↔native round-trips."""
+        if not sys.platform.startswith("win"):
+            return {}
+        w = _DASH_WIN["w"]
+        form = getattr(w, "native", None) if w else None
+        if form is None:
+            return {}
+        import ctypes
+
+        def _do():
+            try:
+                u = ctypes.windll.user32
+                u.ReleaseCapture()  # release WebView2's mouse capture (same UI thread)
+                hwnd = int(form.Handle.ToInt64())
+                u.SendMessageW(ctypes.c_void_p(hwnd), 0xA1, 0x0002, 0)  # WM_NCLBUTTONDOWN, HTCAPTION
+            except Exception:  # noqa: BLE001
+                pass
+
+        try:
+            # the native move loop must run on the window's UI thread
+            if form.InvokeRequired:
+                from System import Action
+                form.Invoke(Action(_do))
+            else:
+                _do()
+        except Exception:  # noqa: BLE001
+            pass
+        return {}
 
     # ---- actions (explicit user clicks only) ----
     def describe(self, pid: int) -> dict:
@@ -135,15 +219,16 @@ class Api:
             messages = list(c["messages"])
             proc = c.get("proc")
         engine_name = self._engine
+        lang = self._lang
 
         def worker():
             if scope.startswith("pid:"):
-                ctx = ai.build_process_context(proc) if proc else "(此程序的資訊已不可用,可能已關閉)"
+                ctx = ai.build_process_context(proc) if proc else "(process info unavailable — it may have exited)"
             elif scope.startswith("tree:"):
-                ctx = ai.build_tree_context(proc) if proc else "(此程序樹已不可用,可能已關閉)"
+                ctx = ai.build_tree_context(proc) if proc else "(process tree unavailable — it may have exited)"
             else:
                 ctx = ai.build_system_context(self.monitor.snapshot())
-            res = ai.chat(ctx, messages, which=engine_name)
+            res = ai.chat(ctx, messages, which=engine_name, lang=lang)
             reply = res.get("text", "") if res.get("ok") else ("✗ " + res.get("error", "分析失敗"))
             with self._ai_lock:
                 cc = self._chats.get(scope)
@@ -168,10 +253,11 @@ class Api:
                 return {"state": "running"}
             self._assess = {"state": "running"}
         engine_name = self._engine
+        lang = self._lang
 
         def worker():
             snap = self.monitor.snapshot()
-            res = ai.assess_cached(snap, which=engine_name)   # shared with the mini panel
+            res = ai.assess_cached(snap, which=engine_name, lang=lang)   # shared with the mini panel
             with self._ai_lock:
                 if res.get("ok"):
                     self._assess = {"state": "done", "findings": res.get("findings", []),
@@ -258,6 +344,7 @@ class Api:
                 return {"state": "building"}
             self._plan = {"state": "building"}
         engine_name = self._engine
+        lang = self._lang
 
         def worker():
             try:
@@ -265,7 +352,7 @@ class Api:
                 dsk = disk.scan(record_history=False)
                 cands = plan.build_candidates(ram, dsk)
                 context = {"system": ram.get("system", {}), "drives": dsk.get("drives", [])}
-                review = ai.plan_review(cands, context, which=engine_name)
+                review = ai.plan_review(cands, context, which=engine_name, lang=lang)
                 summary = ""
                 if review.get("ok"):
                     summary = review.get("summary", "")
@@ -338,15 +425,18 @@ class Api:
 def main():
     api = Api()
     window = webview.create_window(
-        "Agentinel — 本機 AI agent 資源哨兵",
+        "Agentinel",
         url=UI,
         js_api=api,
         width=1100,
         height=760,
         min_size=(820, 560),
+        frameless=True,        # custom title bar (see ui/index.html .titlebar)
+        easy_drag=False,       # drag only from the title bar's drag region
     )
+    set_dashboard_window(window)   # standalone: close button destroys → app exits
     # debug=True opens devtools; allow opt-in via env for troubleshooting
-    webview.start(debug=os.environ.get("AGENTMON_DEBUG") == "1")
+    webview.start(icon=ICON, debug=os.environ.get("AGENTMON_DEBUG") == "1")
 
 
 if __name__ == "__main__":
