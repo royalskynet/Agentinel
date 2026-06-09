@@ -61,6 +61,10 @@ Read-only by design: every kill / suspend / cleanup runs only after you click.
   AI only judges risk) — nothing runs until you tick it. The AI may only use a set of **safe
   action blocks** (purge-cache / docker-prune / kill / delete-path with a path allow-list…),
   never arbitrary commands.
+- **CLI + AI Skill.** A read-only CLI (`agentinel scan --json` / `advise` / `doctor`,
+  ~12 MB, no WebView) plus a ready-made skill for **Claude Code** and **Codex** — so an
+  agent can check your machine and advise on demand. See [CLI](#cli) and
+  [Use as an AI Skill](#use-as-an-ai-skill-claude-code--codex).
 
 ## Install
 
@@ -82,18 +86,38 @@ python mini.py          # mini tray panel only
 From the tray: left-click the icon to show/hide the mini panel, "Open full dashboard" to
 open the main window, "Quit" to exit.
 
-**CLI (no GUI, ~12 MB vs ~250 MB for the GUI)** — great for terminals / scripts / Skills:
+## CLI
+
+No GUI, ~12 MB (vs ~250 MB for the GUI) — great for terminals, scripts and AI skills.
+It talks to the same Monitor + AI engines as the app.
 
 ```bash
 ./agentinel scan                  # whole-system top 20, text table
 ./agentinel scan --agents-only    # agents only
-./agentinel scan --json | jq      # JSON for scripts / Skills / MCP
+./agentinel scan --top 50         # text table, top 50
+./agentinel scan --json | jq      # JSON for scripts / skills / MCP
 ./agentinel advise                # run the AI, render markdown advice
-./agentinel advise --engine codex # switch engine
+./agentinel advise --engine codex # switch engine (claude|codex|gemini|opencode)
 ./agentinel doctor                # show detected AI CLIs + fallback order
 ```
 
-(or `python -m agent_monitor <subcmd>`.)
+(or `python -m agent_monitor <subcommand>` — the `./agentinel` wrapper just auto-finds a
+sibling `.venv`.)
+
+## Use as an AI Skill (Claude Code / Codex)
+
+The CLI is built to be driven by another agent. This repo ships a ready-made **skill** so
+Claude Code or Codex can answer *"what's eating my RAM / any zombie agents / what can I
+clean up?"* by running Agentinel and interpreting the result — same skill, both tools.
+
+- **Claude Code** — [`.claude/skills/agentinel/SKILL.md`](.claude/skills/agentinel/SKILL.md).
+  Auto-available inside this repo. To use it in any project, copy that folder to
+  `~/.claude/skills/agentinel/`.
+- **Codex** — [`.codex/prompts/agentinel.md`](.codex/prompts/agentinel.md). Copy it to
+  `~/.codex/prompts/agentinel.md` and invoke it with `/agentinel`.
+
+Both wrap the same **read-only** CLI (`scan --json` / `advise`); the skill never kills or
+deletes — destructive actions stay in the GUI's confirm-to-run flow.
 
 ## Architecture
 
@@ -102,6 +126,8 @@ agentinel.py            ⭐ unified launcher — one process owns the tray + min
 app.py                  full-dashboard window + JS↔Python bridge (js_api) + window controls
 mini.py                 tray / menu-bar mini panel (pystray icon + frameless popover)
 agentinel               bash wrapper for the CLI (auto-finds .venv)
+.claude/skills/agentinel/SKILL.md   AI skill for Claude Code (read-only resource checks)
+.codex/prompts/agentinel.md         same guidance as a /agentinel prompt for Codex
 agent_monitor/
   __main__.py           enables `python -m agent_monitor` (CLI)
   cli.py                CLI subcommands: scan / advise / doctor (rich rendering)

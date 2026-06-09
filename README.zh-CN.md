@@ -50,6 +50,9 @@ API key。全程只读:所有 kill / suspend / 清理都要你按下去才会动
 - **🤖 清理计划。** AI 扫描 RAM + 磁盘 → 提一份可勾选清单(回收量实测、AI 只判断风险)→ 你勾选
   才执行。AI 只能用一组**安全动作积木**(purge-cache / docker-prune / kill / delete-path,含
   路径白名单…),不能跑任意命令。
+- **CLI + AI Skill。** 只读 CLI(`agentinel scan --json` / `advise` / `doctor`,~12 MB、无
+  WebView),外加给 **Claude Code** 与 **Codex** 的现成 skill —— 让 agent 随时帮你检查机器并
+  给建议。
 
 ## 安装
 
@@ -69,18 +72,36 @@ python mini.py          # 只开迷你面板
 
 系统托盘操作:左键点图标显示/隐藏迷你面板、「Open full dashboard」开主窗口、「Quit」退出。
 
-**CLI(不开 GUI,~12 MB vs GUI 约 ~250 MB)** —— 适合 terminal / script / Skill 串接:
+## CLI
+
+不开 GUI,~12 MB(GUI 约 ~250 MB)—— 适合 terminal、script 与 AI skill。打到跟 App 同一份
+Monitor + AI 引擎。
 
 ```bash
 ./agentinel scan                  # 全系统 top 20,文字表格
 ./agentinel scan --agents-only    # 只显示 agent 进程
-./agentinel scan --json | jq      # JSON 给 script / Skill / MCP 用
+./agentinel scan --top 50         # 文字模式前 50
+./agentinel scan --json | jq      # JSON 给 script / skill / MCP 用
 ./agentinel advise                # 跑 AI,渲染 markdown 建议
-./agentinel advise --engine codex # 切换引擎
+./agentinel advise --engine codex # 切换引擎(claude|codex|gemini|opencode)
 ./agentinel doctor                # 显示检测到的 AI CLI 与 fallback 顺序
 ```
 
-(也可走 `python -m agent_monitor <subcmd>`。)
+(也可走 `python -m agent_monitor <subcommand>`;`./agentinel` 只是自动找旁边 `.venv` 的 wrapper。)
+
+## 当成 AI Skill 用(Claude Code / Codex)
+
+CLI 设计就是给另一个 agent 驱动的。这个 repo 附了现成的 **skill**,让 Claude Code 或 Codex
+在你问「什么在吃我的 RAM / 有没有僵尸 agent / 磁盘可以清什么?」时,自动跑 Agentinel 并解读
+结果 —— 同一份 skill,两种工具都能用。
+
+- **Claude Code** —— [`.claude/skills/agentinel/SKILL.md`](.claude/skills/agentinel/SKILL.md)。
+  在这个 repo 内自动可用;要在任何项目用,把那个文件夹复制到 `~/.claude/skills/agentinel/`。
+- **Codex** —— [`.codex/prompts/agentinel.md`](.codex/prompts/agentinel.md)。复制到
+  `~/.codex/prompts/agentinel.md`,用 `/agentinel` 叫出来。
+
+两者都包装同一份**只读** CLI(`scan --json` / `advise`);skill 不会 kill 或删除 —— 破坏性
+动作只留在 GUI 的「确认才执行」流程。
 
 ## 架构
 
@@ -89,6 +110,8 @@ agentinel.py            ⭐ 统一启动器 —— 单一进程管系统托盘 +
 app.py                  完整仪表板窗口 + JS↔Python 桥接 (js_api) + 窗口控制
 mini.py                 系统托盘迷你面板(pystray 图标 + 无边框 popover)
 agentinel               CLI 的 bash wrapper(自动找 .venv)
+.claude/skills/agentinel/SKILL.md   给 Claude Code 的 AI skill(只读资源检查)
+.codex/prompts/agentinel.md         同一份指引,作为 Codex 的 /agentinel prompt
 agent_monitor/
   __main__.py           让 `python -m agent_monitor` 可调用 CLI
   cli.py                CLI 子命令:scan / advise / doctor(rich 渲染)
