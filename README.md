@@ -24,6 +24,16 @@ project, tracks parent/child trees, detects leaks / zombies / duplicate sessions
 explains it all using your own Claude / Codex / Gemini / OpenCode CLI** — no extra API key.
 Read-only by design: every kill / suspend / cleanup runs only after you click.
 
+## Screenshots
+
+**Full dashboard** — live processes, a system-health strip, and AI anomaly detection.
+
+![Agentinel full dashboard](docs/full-dashboard.png)
+
+**Menu-bar mini panel** — a glance from the tray: live RAM/CPU, the AI-flagged leak, and your top agents.
+
+<p><img src="docs/menu-bar-app.png" alt="Agentinel menu-bar mini panel" width="360" /></p>
+
 ## Highlights
 
 - **One tray app, two windows.** Launch `agentinel.py` and it lives in the system tray:

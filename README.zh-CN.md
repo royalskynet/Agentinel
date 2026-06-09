@@ -22,6 +22,16 @@
 僵尸 / 重复 session,并用你自己的 Claude / Codex / Gemini / OpenCode CLI 解读** —— 免额外
 API key。全程只读:所有 kill / suspend / 清理都要你按下去才会动。
 
+## 屏幕截图
+
+**完整仪表板** —— 实时进程、系统健康状态栏,以及 AI 异常检测。
+
+![Agentinel 完整仪表板](docs/full-dashboard.png)
+
+**菜单栏迷你面板** —— 从系统托盘一眼掌握:实时 RAM/CPU、AI 标记的泄漏、以及你的主要 agents。
+
+<p><img src="docs/menu-bar-app.png" alt="Agentinel 迷你面板" width="360" /></p>
+
 ## 特色
 
 - **一个常驻 App,两个窗口。** 启动 `agentinel.py`,它就常驻在系统托盘:一个随时可看的
