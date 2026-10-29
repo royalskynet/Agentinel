@@ -550,13 +550,15 @@ class Monitor:
             if p.category in dup_cats and p.project:
                 groups.setdefault((p.category, p.project), []).append(p)
         for (cat, project), members in groups.items():
-            if len(members) > 2:
+            pids_in = {m.pid for m in members}
+            roots = [m for m in members if m.ppid not in pids_in]
+            if len(roots) > 2:
                 pids = [m.pid for m in members]
                 total = sum(m.mem_mb for m in members)
                 out.append(Finding(
                     "warn", "duplicate",
-                    f"重複 session:{project} 有 {len(members)} 個 {CATEGORIES[cat].label}",
-                    f"同一專案開了 {len(members)} 個 session,合計 {total:.0f} MB。"
+                    f"重複 session:{project} 有 {len(roots)} 個 {CATEGORIES[cat].label}",
+                    f"同一專案開了 {len(roots)} 個 session,合計 {total:.0f} MB。"
                     f"通常保留 1 個即可,其餘可能是殘留。",
                     pids, "review",
                 ))
