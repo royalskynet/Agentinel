@@ -565,8 +565,21 @@ class Monitor:
 
         # 4) stale sessions: agent CLIs alive for a very long time
         stale_cats = ("claude-code", "termhive", "codex", "gemini-cli", "opencode", "hermes")
+        # Group by (category, project) so we can skip sibling processes and only
+        # report the root session per group.
+        group_pids: dict[tuple, set[int]] = {}
+        for proc in procs:
+            if proc.category in stale_cats and proc.project:
+                group_pids.setdefault((proc.category, proc.project), set()).add(proc.pid)
         for p in procs:
             if p.category in stale_cats and p.age_hr >= 48:
+                # Skip sibling processes in the same group – only report the root.
+                if p.ppid in group_pids.get((p.category, p.project), set()):
+                    continue
+                # Skip hermes gateway wrapper launched by osascript; the service
+                # itself is meant to stay alive and should not be flagged as stale.
+                if p.category == "hermes" and p.parent_name == "osascript":
+                    continue
                 if not any(p.pid in f.pids for f in out):
                     out.append(Finding(
                         "info", "stale",
